@@ -4,9 +4,9 @@
 
   tasks:
 
-    - name: Define "offline" as the new VM to create
+    - name: Default to "offline" as the VM to create if none provided
       set_fact:
-        vm_to_create: "offline"
+        vm_to_create: "{{ vm_to_create | default('offline') }}"
 
     - name: Default to "online" as the VM to clone if none provided
       set_fact:
@@ -24,14 +24,14 @@
         msg: "The {{ vm_to_clone }} VM does not exist. Please be sure to provide the name of an existing VM."
       when: does_vm_exist.rc != 0
 
-    - name: See if there is already an offline VM
+    - name: See if the {{ vm_to_create }} VM already exists
       ansible.builtin.shell:
         cmd: virsh dominfo {{ vm_to_create }}
       register: does_offline_vm_exist
       changed_when: no
       failed_when: false
 
-    - name: End the playbook if the offline VM already exists
+    - name: End the playbook if the {{ vm_to_create }} VM already exists
       ansible.builtin.fail:
         msg: "The {{ vm_to_create }} VM already exists. You need to delete it before you can clone from the {{ vm_to_clone }} VM."
       when: does_offline_vm_exist.rc == 0
@@ -45,19 +45,19 @@
         --check disk_size=off
       register: clone_status
 
-    - name: Check for offline VM xml definition
+    - name: Check for {{ vm_to_create }} VM xml definition
       ansible.builtin.stat:
-        path: "/etc/libvirt/qemu/offline.xml"
+        path: "/etc/libvirt/qemu/{{ vm_to_create }}.xml"
       register: offline_xml
 
-    - name: Disable networking in offline VM if it exists
+    - name: Disable networking in {{ vm_to_create }} VM if it exists
       ansible.builtin.lineinfile:
-        path: "/etc/libvirt/qemu/offline.xml"
+        path: "/etc/libvirt/qemu/{{ vm_to_create }}.xml"
         insertafter: "<interface type='bridge'>"
         line: "  <link state='down'/>"
       when: offline_xml.stat.exists and offline_xml.stat.isreg
 
-    - name: Update the offline VM from new XML definition
+    - name: Update the {{ vm_to_create }} VM from new XML definition
       ansible.builtin.command:
-        cmd: "virsh define /etc/libvirt/qemu/offline.xml"
+        cmd: "virsh define /etc/libvirt/qemu/{{ vm_to_create }}.xml"
       when: offline_xml.stat.exists and offline_xml.stat.isreg

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# usage: ./tb-clone-images.sh <inventory> [vm_name]...
+# Clones the inventory's base VM to each named VM, or to the inventory's
+# cloned_images (usually just "online") if none are given.
+
 if [[ $EUID -eq 0 ]]; then
   echo "ERROR: This script should not be run via sudo."
   exit 1
@@ -8,6 +12,8 @@ fi
 set -euo pipefail
 
 ansible_inventory=$1
+shift
+vm_names=("$@")
 debian_major_version=$(cat /etc/debian_version | cut -d'.' -f1)
 local_user=`logname`
 local_user_home_dir=$( getent passwd "${local_user}" | cut -d: -f6 )
@@ -43,6 +49,11 @@ sudo -n true 2>/dev/null || sudo -v
 
 echo "Clone image(s)"
 sleep 5
-ansible-playbook -i inventories/${ansible_inventory} playbooks/virtmanager/clone-base-vm.yaml
+extra_vars=()
+if [[ ${#vm_names[@]} -gt 0 ]]; then
+  cloned_images_json=$(printf '"%s",' "${vm_names[@]}")
+  extra_vars=(-e "{\"cloned_images\": [${cloned_images_json%,}]}")
+fi
+ansible-playbook -i inventories/${ansible_inventory} playbooks/virtmanager/clone-base-vm.yaml "${extra_vars[@]}"
 
 exit 0
