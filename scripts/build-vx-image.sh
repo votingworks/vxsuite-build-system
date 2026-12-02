@@ -5,8 +5,8 @@
 # Runs on the build server. Optionally creates a base Debian VM, then:
 #   1. clones the base into a BUILDER VM (vx-<name>), bootstraps it (ssh +
 #      passwordless sudo + build marker), points the chosen inventory at the
-#      requested vxsuite-complete-system / vxsuite branches, and runs the
-#      online phase in it;
+#      requested vxsuite-complete-system / vxsuite / kiosk-browser versions,
+#      and runs the online phase in it;
 #   2. shuts the builder down and clones it once per requested app
 #      (vxadmin-<name>, vxmark-<name>, ...) — the clone point must be before
 #      the offline phase, whose firewall makes VMs permanently unreachable
@@ -49,7 +49,6 @@ VM_FINALIZE_STATUS="${VM_HOME}/vx-finalize-status"
 VM_FINALIZE_LOG="${VM_HOME}/vx-finalize.log"
 
 # --------------------------------------------------------------- build config
-BUILD_SYSTEM_BRANCH="caro/one_script_builds"
 VALID_APPS=(admin central-scan mark mark-scan print scan)
 PHASES=(base clone start prep online appclone finalize upload)
 IP_WAIT_TRIES=60         # x5s  = 5 minutes
@@ -59,8 +58,11 @@ FINALIZE_WAIT_TRIES=480  # x15s = 2 hours: offline + setup-machine + cleanup
 
 # ------------------------------------------------------------------- defaults
 INVENTORY="latest"
-CS_BRANCH="main"
+BUILD_SYSTEM_BRANCH=""
+CS_BRANCH=""
 VX_BRANCH=""
+KB_BRANCH=""
+HWTA=0
 APP=""
 IMAGE_TYPE=""
 BASE_IMAGE=""
@@ -151,8 +153,11 @@ record_state() { # $1=key $2=value
 
 log "==================== build-vx-image ===================="
 log "inventory:                      ${INVENTORY}"
-log "vxsuite-complete-system branch: ${CS_BRANCH}"
-log "vxsuite branch override:        ${VX_BRANCH:-<none>}"
+log "build-system branch:            ${BUILD_SYSTEM_BRANCH}"
+log "complete-system version:        ${CS_BRANCH:-<inventory default>}"
+log "vxsuite version:                ${VX_BRANCH:-<inventory default>}"
+log "kiosk-browser version:          ${KB_BRANCH:-<inventory default>}"
+log "hardware test apps:             $([[ "$HWTA" -eq 1 ]] && echo yes || echo no)"
 log "apps:                           ${APPS[*]}"
 log "image type:                     ${IMAGE_TYPE} (release: ${RELEASE_YN})"
 if [[ "$CREATE_BASE" -eq 1 ]]; then
@@ -176,6 +181,8 @@ init_vm_ssh
 record_state INVENTORY "${INVENTORY}"
 record_state CS_BRANCH "${CS_BRANCH}"
 record_state VX_BRANCH "${VX_BRANCH}"
+record_state KB_BRANCH "${KB_BRANCH}"
+record_state HWTA "${HWTA}"
 record_state APPS "${APPS[*]}"
 record_state IMAGE_TYPE "${IMAGE_TYPE}"
 record_state BASE_IMAGE "${BASE_IMAGE}"
@@ -214,6 +221,7 @@ build_launch_cmd() { # $1=app
     "--setenv=VX_MACHINE_TYPE=$1"
     "--setenv=VX_IS_QA_IMAGE=${QA_YN}"
     "--setenv=VX_IS_RELEASE_IMAGE=${RELEASE_YN}"
+    "--setenv=VX_HWTA=${HWTA}"
   )
   [[ -n "$VENDOR_PASSWORD" ]] && setenv_args+=("--setenv=VX_VENDOR_PASSWORD=${VENDOR_PASSWORD}")
   for a in "${setenv_args[@]}"; do cmd+=" $(printf '%q' "$a")"; done
@@ -289,8 +297,7 @@ phase_prep() {
   vm_script <<EOF
 cd ${VM_BUILD_SYSTEM_DIR}
 git fetch origin
-git checkout ${BUILD_SYSTEM_BRANCH}
-git pull --ff-only origin ${BUILD_SYSTEM_BRANCH}
+git checkout -f -B ${BUILD_SYSTEM_BRANCH} origin/${BUILD_SYSTEM_BRANCH}
 echo "build-system now at: \$(git rev-parse --short HEAD) (\$(git branch --show-current))"
 EOF
 
@@ -299,15 +306,15 @@ EOF
 f="${VM_BUILD_SYSTEM_DIR}/inventories/${INVENTORY}/group_vars/all/main.yaml"
 [[ -f "\$f" ]] || { echo "ERROR: \$f not found in VM" >&2; exit 1; }
 
-# Point vxsuite-complete-system at the requested branch (the version line
-# immediately following the 'vxsuite-complete-system:' key).
-sed -i '/vxsuite-complete-system:/{n;s|version:.*|version: "${CS_BRANCH}"|}' "\$f"
-
-# Set or clear the vxsuite override.
-sed -i '/^vxsuite_version_override:/d' "\$f"
-if [[ -n "${VX_BRANCH}" ]]; then
-  printf 'vxsuite_version_override: "%s"\n' '${VX_BRANCH}' >> "\$f"
-fi
+set_repo_version() {
+  [[ -n "\$2" ]] || return 0
+  grep -q "^  \$1:\s*\$" "\$f" \
+    || { echo "ERROR: inventory has no '\$1' repo to set a version for" >&2; exit 1; }
+  sed -i "/^  \$1:\s*\$/{n;s|version:.*|version: \"\$2\"|}" "\$f"
+}
+set_repo_version vxsuite-complete-system '${CS_BRANCH}'
+set_repo_version vxsuite '${VX_BRANCH}'
+set_repo_version kiosk-browser '${KB_BRANCH}'
 
 # QA vs prod (not all inventories define the key, e.g. v4.1.0).
 if grep -q '^qa_image:' "\$f"; then

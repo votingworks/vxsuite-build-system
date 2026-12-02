@@ -197,7 +197,7 @@ if [[ ! -f ${VM_BUILD_MARKER} ]]; then
   exit 1
 fi
 
-# Several build scripts (complete-system build.sh / prepare_build.sh,
+# Several build scripts (build-system tb-build.sh / tb-prepare-build.sh,
 # kiosk-browser script/build.sh) call \`logname\`, which fails outside a
 # login session. Shim it for the duration of the build; removed in cleanup.
 SHIM=/usr/local/lib/vxbuild-shim
@@ -206,8 +206,10 @@ printf '#!/bin/sh\necho ${VM_USER}\n' > "\$SHIM/logname"
 chmod 755 "\$SHIM/logname"
 
 mark offline-running
-if ! runuser -u ${VM_USER} -- env PATH="\$SHIM:\$PATH" VX_INVENTORY="\${VX_INVENTORY}" bash -c \\
-    'cd ${VM_BUILD_SYSTEM_DIR} && ./scripts/tb-run-offline-phase.sh "\$VX_INVENTORY"' \\
+OFFLINE_ARGS=("\${VX_INVENTORY}")
+[[ "\${VX_HWTA:-0}" == "1" ]] && OFFLINE_ARGS+=(--hwta)
+if ! runuser -u ${VM_USER} -- env PATH="\$SHIM:\$PATH" bash -c \\
+    'cd ${VM_BUILD_SYSTEM_DIR} && ./scripts/tb-run-offline-phase.sh "\$@"' _ "\${OFFLINE_ARGS[@]}" \\
     2>&1 | tee -a "\$LOG" > /dev/ttyS0; then
   mark offline-failed
   exit 1

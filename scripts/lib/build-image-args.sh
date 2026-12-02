@@ -16,8 +16,17 @@ Usage: $(basename "${BASH_SOURCE[-1]}") [options]
 Options (missing values are prompted for interactively; QA images have
 defaults for everything):
   --inventory NAME              vxsuite-build-system inventory (default: latest)
-  --complete-system-branch B    vxsuite-complete-system branch (default: main)
-  --vxsuite-branch B            vxsuite branch override (default: none)
+  --build-system-branch B       vxsuite-build-system branch the build VMs check
+                                out; must be pushed to origin (default: this
+                                checkout's current branch)
+  --complete-system-branch B    vxsuite-complete-system branch/tag/commit
+                                (default: the inventory's)
+  --vxsuite-branch B            vxsuite branch/tag/commit (default: the
+                                inventory's)
+  --kiosk-browser-branch B      kiosk-browser branch/tag/commit (default: the
+                                inventory's)
+  --hwta                        build hardware test apps (passes --hwta to
+                                the offline phase)
   --app APP[,APP...]            one or more (comma-separated) of:
                                 ${VALID_APPS[*]}
   --type TYPE                   qa or prod (default: qa)
@@ -46,8 +55,11 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --inventory)               INVENTORY="$2"; shift 2 ;;
+      --build-system-branch)     BUILD_SYSTEM_BRANCH="$2"; shift 2 ;;
       --complete-system-branch)  CS_BRANCH="$2"; shift 2 ;;
       --vxsuite-branch)          VX_BRANCH="$2"; shift 2 ;;
+      --kiosk-browser-branch)    KB_BRANCH="$2"; shift 2 ;;
+      --hwta)                    HWTA=1; shift ;;
       --app)                     APP="$2"; shift 2 ;;
       --type)                    IMAGE_TYPE="$2"; shift 2 ;;
       --base-image)              BASE_IMAGE="$2"; shift 2 ;;
@@ -85,12 +97,38 @@ choose_from() { # $1=prompt, rest=options -> REPLY
   done
 }
 
+default_build_system_branch() {
+  git -C "${REPO_DIR}" branch --show-current 2>/dev/null | grep . || echo main
+}
+
+inventory_repo_version() { # $1=repo -> the inventory's version for it, if any
+  local f="${REPO_DIR}/inventories/${INVENTORY}/group_vars/all/main.yaml"
+  [[ -f "$f" ]] || return 0
+  awk -v repo="$1" '
+    $0 ~ "^  " repo ":[[:space:]]*$" { found = 1; next }
+    found && /^[[:space:]]+version:/ { sub(/^[[:space:]]+version:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, ""); gsub(/"/, ""); print; exit }
+    { found = 0 }
+  ' "$f"
+}
+
 prompt_for_missing_args() {
   [[ -t 0 ]] || return 0
   prompt_default "vxsuite-build-system inventory" "${INVENTORY}"; INVENTORY="$REPLY"
-  prompt_default "vxsuite-complete-system branch" "${CS_BRANCH}"; CS_BRANCH="$REPLY"
+  if [[ -z "$BUILD_SYSTEM_BRANCH" ]]; then
+    prompt_default "vxsuite-build-system branch" "$(default_build_system_branch)"
+    BUILD_SYSTEM_BRANCH="$REPLY"
+  fi
+  if [[ -z "$CS_BRANCH" ]]; then
+    prompt_default "vxsuite-complete-system version" "$(inventory_repo_version vxsuite-complete-system)"
+    CS_BRANCH="$REPLY"
+  fi
   if [[ -z "$VX_BRANCH" ]]; then
-    read -rp "vxsuite branch override (empty for none): " VX_BRANCH
+    prompt_default "vxsuite version" "$(inventory_repo_version vxsuite)"
+    VX_BRANCH="$REPLY"
+  fi
+  if [[ -z "$KB_BRANCH" ]]; then
+    prompt_default "kiosk-browser version" "$(inventory_repo_version kiosk-browser)"
+    KB_BRANCH="$REPLY"
   fi
   if [[ -z "$APP" ]]; then
     echo "App(s) to build:" >&2
@@ -165,6 +203,15 @@ validate_args() {
   ((${#APPS[@]} > 0)) || die "at least one app is required"
   [[ -d "${REPO_DIR}/inventories/${INVENTORY}" ]] \
     || die "inventory '${INVENTORY}' not found in ${REPO_DIR}/inventories/"
+  [[ -n "$BUILD_SYSTEM_BRANCH" ]] || BUILD_SYSTEM_BRANCH="$(default_build_system_branch)"
+  git -C "${REPO_DIR}" ls-remote --exit-code --heads origin "${BUILD_SYSTEM_BRANCH}" >/dev/null 2>&1 \
+    || die "vxsuite-build-system branch '${BUILD_SYSTEM_BRANCH}' not found on origin; push it first (build VMs check it out from GitHub)"
+  local _local_head _remote_head
+  _local_head="$(git -C "${REPO_DIR}" rev-parse HEAD 2>/dev/null || true)"
+  _remote_head="$(git -C "${REPO_DIR}" ls-remote --heads origin "${BUILD_SYSTEM_BRANCH}" | awk '{print $1}')"
+  if [[ "$(git -C "${REPO_DIR}" branch --show-current)" == "${BUILD_SYSTEM_BRANCH}" && "$_local_head" != "$_remote_head" ]]; then
+    echo "WARNING: local ${BUILD_SYSTEM_BRANCH} (${_local_head:0:8}) differs from origin (${_remote_head:0:8}); build VMs will use origin's." >&2
+  fi
   [[ "$IMAGE_TYPE" == "qa" || "$IMAGE_TYPE" == "prod" ]] \
     || die "type must be qa or prod (got '${IMAGE_TYPE:-<empty>}')"
   [[ -n "$IMAGE_NAME" ]] || die "image name is required"
