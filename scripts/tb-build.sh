@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-local_user=$(logname)
+local_user=$(logname 2>/dev/null || whoami)
 local_user_home_dir=$( getent passwd "${local_user}" | cut -d: -f6 )
 kiosk_browser_dir="${local_user_home_dir}/code/kiosk-browser"
 complete_system_dir="${local_user_home_dir}/code/vxsuite-complete-system"
