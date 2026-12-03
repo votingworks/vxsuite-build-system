@@ -1,12 +1,12 @@
 repos:
   vxsuite-complete-system:
-    version: bc3fb5a73ab40e5a7768b459aadbebe28fa2181c # vxpollbook-v1.2.1-rc2
+    version: cbf4284a0f1292fb60caf211c09e8e269b3d8e5f # vxpollbook-v1.2.2-rc1
   vxsuite:
-    version: 89d39d81bf03c1515aefcb80db7fab7c62a93559 # vxpollbook-v1.2.1-rc2
+    version: 2b1d0f1ca3c017f6290e65033a945ec61372909d # vxpollbook-v1.2.2-rc1
   kiosk-browser:
-    version: c36700c8b28efa31137fbb1c358e0e51477704d1 # vxpollbook-v1.2.1-rc2
+    version: 3212a0f71a2e076ce791d4120a3985cf6339eb72 # vxpollbook-v1.2.2-rc1
 virt_image_path: "/var/lib/libvirt/images"
-vm_name: "debian-vxpollbook-v1.2.1"
+vm_name: "debian-vxpollbook-v1.2.2"
 vm_disk_size_gb: 35
 iso_version: "12.2.0"
 iso_name: "debian-{{ iso_version }}-amd64-netinst.iso"
@@ -14,6 +14,6 @@ iso_url: "https://cdimage.debian.org/cdimage/archive/{{ iso_version }}/amd64/iso
 vm_preseed_path: "/home/{{ ansible_env.SUDO_USER }}/code/vxsuite-build-system/preseeds"
 vm_preseed_file: "pollbook-preseed.cfg"
 secure_boot: true
-rust_version: "1.86.0"
+rust_version: "1.100.0"
 cloned_images:
   - pollbook
