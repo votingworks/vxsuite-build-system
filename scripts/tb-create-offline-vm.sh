@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 
+# usage: ./tb-create-offline-vm.sh [vm_to_clone] [vm_to_create]
+# Defaults to cloning "online" to "offline".
 
-if [[ -z $1 ]]; then
-  vm_to_clone="online"
-else
-  vm_to_clone=$1
-fi
+vm_to_clone="${1:-online}"
+vm_to_create="${2:-offline}"
 
-echo "Attempting to clone ${vm_to_clone} to the offline VM..."
+echo "Attempting to clone ${vm_to_clone} to the ${vm_to_create} VM..."
 
 set -euo pipefail
 
@@ -38,6 +37,6 @@ fi
 sudo -n true 2>/dev/null || sudo -v
 
 sleep 5
-ansible-playbook playbooks/virtmanager/create-offline-clone.yaml -e "vm_to_clone=${vm_to_clone}"
+ansible-playbook playbooks/virtmanager/create-offline-clone.yaml -e "vm_to_clone=${vm_to_clone}" -e "vm_to_create=${vm_to_create}"
 
 exit 0
