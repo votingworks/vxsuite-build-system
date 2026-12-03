@@ -15,6 +15,5 @@ if [ -z "${WORKSPACE:-}" ]; then
   exit 1
 fi
 
-export PIPENV_VENV_IN_PROJECT=1
 export NODE_ENV=production
 (trap 'kill 0' SIGINT SIGHUP; make -C vxpollbook/apps/pollbook/backend run & make -C vxpollbook/apps/pollbook/frontend run) | logger -S 4096 --tag votingworksapp
