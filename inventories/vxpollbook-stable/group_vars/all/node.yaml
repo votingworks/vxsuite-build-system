@@ -1,8 +1,8 @@
-node_version: "20.16.0"
+node_version: "24.22.3"
 npm_packages:
   yarn:
     version: "1.22.22"
     checksum: "ac34549e6aa8e7ead463a7407e1c7390f61a6610"
   pnpm:
-    version: "8.15.5"
-    checksum: "a58c038faac410c947dbdb93eb30994037d0fce2"
+    version: "10.34.5"
+    checksum: "6a91127a7f2ca72fe53bb9ff54883e0c75b22f17"
