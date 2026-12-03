@@ -207,6 +207,8 @@ class GuestProcess:
 
 
 def exec_command(args: argparse.Namespace) -> int:
+    if args.detach and args.timeout is not None:
+        raise VmError("--timeout can't be used with --detach")
     guest = Guest(args.vm)
     input_data = sys.stdin.buffer.read() if args.stdin else None
     process = GuestProcess(guest, args.command, args.user, args.tty, input_data)
@@ -232,10 +234,16 @@ if [ ! -e "$p" ]; then install -m "$2" /dev/null "$p" && new=1 || exit; fi
 """
 
 # Run as the new owner with the staged file on stdin. Arguments: <dst> <mode> <basename> <group>.
+# A new file is writable until it's written, so a read-only source mode doesn't lock out the owner.
 WRITE_AS_OWNER = (
     PREPARE_DESTINATION
     + """\
-if ! { cat >"$p" && { [ -z "$4" ] || chgrp -- "$4" "$p"; }; }; then
+if ! {
+  { [ -z "$new" ] || chmod u+w -- "$p"; } &&
+  cat >"$p" &&
+  { [ -z "$4" ] || chgrp -- "$4" "$p"; } &&
+  { [ -z "$new" ] || chmod -- "$2" "$p"; }
+}; then
   [ -z "$new" ] || rm -f -- "$p"; exit 1
 fi
 printf %s "$p"
@@ -386,7 +394,8 @@ def main() -> None:
     exec_parser.add_argument(
         "--timeout",
         type=float,
-        help="kill the command after this many seconds and exit with 124 (default: none)",
+        help="kill the command after this many seconds and exit with 124; not with --detach"
+        " (default: none)",
     )
     exec_parser.add_argument("vm")
     exec_parser.add_argument("command")
