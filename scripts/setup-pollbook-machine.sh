@@ -40,12 +40,6 @@ if [[ $qa_image_flag == 'y' || $qa_image_flag == 'Y' ]]; then
     VENDOR_PASSWORD='insecure'
     echo "OK, creating a QA image with sudo privileges for the vx-vendor user and terminal access via TTY2."
     echo "Using password insecure for the vx-vendor user."
-    if [[ -f "${local_user_home_dir}/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins.ts" ]]; then
-      sudo cp $local_user_home_dir/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins.ts $build_dir/vxpollbook/apps/pollbook/backend/.
-    fi
-    if [[ -f "${local_user_home_dir}/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins" ]]; then
-      sudo cp $local_user_home_dir/code/vxsuite/apps/pollbook/backend/scripts/simulate-check-ins $build_dir/vxpollbook/apps/pollbook/backend/.
-    fi
 
 else
     IS_QA_IMAGE=0
@@ -208,6 +202,10 @@ sudo cp $standard_config_files_dir/10-intel-xorg.conf /etc/X11/xorg.conf.d/10-in
 
 echo "Setting up the code"
 sudo mv $build_dir /vx/code
+sudo rm /vx/code/vxpollbook # it's a symlink to the vxsuite repo
+# VxHub doesn't run on the pollbook, and nothing reads the git history at
+# runtime, so leave them out to save space.
+sudo rsync -a --exclude=/apps/hub --exclude=/.git "${local_user_home_dir}/code/vxsuite/" /vx/code/vxpollbook/
 
 # symlink the code and run-*.sh in /vx/services
 sudo ln -s /vx/code/vxpollbook /vx/services/vxpollbook
@@ -457,13 +455,17 @@ sudo systemctl enable vm-fstrim.service
 #
 grep 'manage-package-manager-versions=false' /vx/code/vxsuite/.npmrc > /dev/null 2>&1 || echo 'manage-package-manager-versions=false' >> /vx/code/vxsuite/.npmrc
 
-# pnpm 10 also verifies node_modules against the lockfile before running any
-# script and attempts a `pnpm install` when they differ. /vx/code is read-only
-# at runtime and there is no network, so the install fails with EACCES and the
-# app does not start. This setting lives in pnpm-workspace.yaml, which takes
-# precedence over .npmrc in pnpm 10, so it has to be patched there.
-if grep -q '^verifyDepsBeforeRun:' /vx/code/vxsuite/pnpm-workspace.yaml 2>/dev/null; then
+# pnpm 10 and later also verify node_modules against the lockfile before
+# running any script and attempt a `pnpm install` when they differ. With
+# NODE_ENV=production they always differ, since the build installs
+# devDependencies too, so every start tries to prune them. /vx/code is
+# read-only at runtime and there is no network, so the install fails. This
+# setting lives in pnpm-workspace.yaml, which takes precedence over .npmrc, so
+# it has to be set there.
+if grep -q '^verifyDepsBeforeRun:' /vx/code/vxsuite/pnpm-workspace.yaml; then
     sudo sed -i 's/^verifyDepsBeforeRun:.*/verifyDepsBeforeRun: false/' /vx/code/vxsuite/pnpm-workspace.yaml
+else
+    echo 'verifyDepsBeforeRun: false' | sudo tee -a /vx/code/vxsuite/pnpm-workspace.yaml > /dev/null
 fi
 
 # Set up a one-time run to wipe the vx user directory
