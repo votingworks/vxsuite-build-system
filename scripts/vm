@@ -125,12 +125,13 @@ class GuestProcess:
     ) -> None:
         self.guest = guest
         self.tty = tty
-        home, self.log_dir = guest.shell(
-            'getent passwd -- "$1" | cut -d: -f6 | grep . ||'
+        account, self.log_dir = guest.shell(
+            'getent passwd -- "$1" | cut -d: -f3,6 | grep . ||'
             ' { echo "no such user in the guest: $1" >&2; exit 1; }\n'
             'd=$(mktemp -d /var/tmp/vm-exec.XXXXXX) && : >"$d/out" && : >"$d/err" && echo "$d"',
             user,
         ).splitlines()
+        uid, home = account.split(":", 1)
 
         # Like sudo: HOME, USER, and LOGNAME are the user's, and the rest of the environment and
         # the working directory (/) are left alone.
@@ -148,6 +149,11 @@ class GuestProcess:
         else:
             wrapper = 'd=$1; shift; exec setsid "$@" >"$d/out" 2>"$d/err"'
             wrapper_args = [self.log_dir, *argv]
+        # Setting the login UID, as PAM does at an ssh or console login, makes `logname` work; the
+        # tb-* and setup scripts use it to find the build user. The kernel allows this because the
+        # agent runs as root with no login UID. If it fails anyway, the command runs without one.
+        wrapper = 'echo "$1" 2>/dev/null >/proc/self/loginuid; shift; ' + wrapper
+        wrapper_args = [uid, *wrapper_args]
         request: dict[str, Any] = {"path": "/bin/sh", "arg": ["-c", wrapper, "sh", *wrapper_args]}
         if input_data is not None:
             request["input-data"] = base64.b64encode(input_data).decode()
@@ -329,7 +335,8 @@ def copy(args: argparse.Namespace) -> int:
 EXEC_DESCRIPTION = """\
 Runs <command> under `/bin/bash -c` in the guest, as root unless --user is given, and exits
 with its exit status. Like sudo, it sets HOME, USER, and LOGNAME for the user, leaves the rest of
-the environment, and runs in /. There's no login session, so `logname` fails.
+the environment, and runs in /. It also sets the login UID, as an ssh or console login would, so
+`logname` prints the user.
 
 Ctrl-C kills the command and anything it started. If vm exec is killed some other way (for
 example, its terminal closes), the command keeps running, writing to /var/tmp/vm-exec.*/ in the
