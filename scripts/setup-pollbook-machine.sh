@@ -40,12 +40,6 @@ if [[ $qa_image_flag == 'y' || $qa_image_flag == 'Y' ]]; then
     VENDOR_PASSWORD='insecure'
     echo "OK, creating a QA image with sudo privileges for the vx-vendor user and terminal access via TTY2."
     echo "Using password insecure for the vx-vendor user."
-    if [[ -f "${local_user_home_dir}/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins.ts" ]]; then
-      sudo cp $local_user_home_dir/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins.ts $build_dir/vxpollbook/apps/pollbook/backend/.
-    fi
-    if [[ -f "${local_user_home_dir}/code/vxsuite/apps/pollbook/backend/scripts/simulate_check_ins" ]]; then
-      sudo cp $local_user_home_dir/code/vxsuite/apps/pollbook/backend/scripts/simulate-check-ins $build_dir/vxpollbook/apps/pollbook/backend/.
-    fi
 
 else
     IS_QA_IMAGE=0
@@ -208,6 +202,9 @@ sudo cp $standard_config_files_dir/10-intel-xorg.conf /etc/X11/xorg.conf.d/10-in
 
 echo "Setting up the code"
 sudo mv $build_dir /vx/code
+sudo rm /vx/code/vxpollbook # it's a symlink to the vxsuite repo
+# VxHub doesn't run on the pollbook, so leave it out to save space.
+sudo rsync -a --exclude=/apps/hub "${local_user_home_dir}/code/vxsuite/" /vx/code/vxpollbook/
 
 # symlink the code and run-*.sh in /vx/services
 sudo ln -s /vx/code/vxpollbook /vx/services/vxpollbook
