@@ -14,7 +14,6 @@ vxsuite_build_system_dir="${local_user_home_dir}/code/vxsuite-build-system"
 vxsuite_complete_system_dir="${local_user_home_dir}/code/vxsuite-complete-system"
 kiosk_browser_dir="${local_user_home_dir}/code/kiosk-browser"
 vxsuite_dir="${local_user_home_dir}/code/vxsuite"
-pollbook_dir="${vxsuite_dir}/apps/pollbook"
 
 ansible_inventory=$1
 
@@ -75,20 +74,27 @@ sleep 5
 sudo -n true 2>/dev/null || sudo -v
 # Make sure cargo is available in case it hasn't been sourced yet
 export PATH="${local_user_home_dir}/.cargo/bin:${PATH}"
-cd $vxsuite_dir
+cd "${vxsuite_dir}"
+pnpm install --frozen-lockfile
+# `cargo fetch --locked` stops the build if a Cargo.lock is out of date.
 pnpm --recursive install:rust-addon
-
-cd $pollbook_dir
-pnpm install
-export BUILD_ROOT="${local_user_home_dir}/build"
-set +e
+build_root="${local_user_home_dir}/build"
   (
     set -euo pipefail
 
-    cd "${pollbook_dir}/frontend"
+    # turbo builds the backend's workspace dependencies first, including the
+    # barcode scanner daemon.
+    pnpm exec turbo run build:self \
+      --filter=./apps/pollbook/frontend \
+      --filter=./apps/pollbook/backend
 
-    BUILD_ROOT="${BUILD_ROOT}/vxpollbook" ./script/prod-build
+    # Builds copy the Rust binaries the app runs into their package's build/
+    # directory, so cargo's target/ directories hold only intermediates.
+    find -H "${vxsuite_dir}" -name node_modules -prune \
+      -o -type d \( -name target -o -name .turbo \) -prune -exec rm -rf {} +
 
+    rm -rf "${build_root}"
+    mkdir -p "${build_root}"
     cp -rp \
       "${vxsuite_build_system_dir}/scripts/pollbook-files/run-vxpollbook.sh" \
       "${vxsuite_complete_system_dir}/run-scripts/run-kiosk-browser.sh" \
@@ -96,19 +102,9 @@ set +e
       "${vxsuite_complete_system_dir}/config" \
       "${vxsuite_complete_system_dir}/app-scripts" \
       "${vxsuite_complete_system_dir}/setup-scripts/setup-logging.sh" \
-      "${BUILD_ROOT}"
-
-    # TODO: Understand why this is necessary
-    # The BUILD_ROOT output does not include fixtures/data
-    # so we copy it over from the original build within vxsuite
-    # A similar workaround is present for other vxsuite apps
-    # but since we build them all at once with a slightly different
-    # approach, a symlink to the entire vxsuite build is used
-    # UPDATE: We know why this happens. The "files" block in package.json
-    # can cause files/directories to not be included in the build output
-    # Once we settle on a final solution, this can be removed
-    rm -rf "${BUILD_ROOT}/vxpollbook/libs/fixtures"
-    cp -rp "${vxsuite_dir}/libs/fixtures" "${BUILD_ROOT}/vxpollbook/libs/"
+      "${build_root}"
+    # setup-pollbook-machine.sh replaces this with a copy of the repo
+    ln -s "${vxsuite_dir}" "${build_root}/vxpollbook"
   )
 
 # This runs as the very last step since it locks the network down
