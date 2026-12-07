@@ -77,7 +77,6 @@ export PATH="${local_user_home_dir}/.cargo/bin:${PATH}"
 cd "${vxsuite_dir}"
 pnpm install --frozen-lockfile
 build_root="${local_user_home_dir}/build"
-set +e
   (
     set -euo pipefail
 
