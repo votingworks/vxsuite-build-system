@@ -76,6 +76,8 @@ sudo -n true 2>/dev/null || sudo -v
 export PATH="${local_user_home_dir}/.cargo/bin:${PATH}"
 cd "${vxsuite_dir}"
 pnpm install --frozen-lockfile
+# `cargo fetch --locked` stops the build if a Cargo.lock is out of date.
+pnpm --recursive install:rust-addon
 build_root="${local_user_home_dir}/build"
   (
     set -euo pipefail
