@@ -68,6 +68,10 @@ For example, to name your VM "MyVM":
 
 View our contribution guidelines [here](https://github.com/votingworks/contribution-guidelines).
 
+You may find it useful to run commands or copy files in and our of the VMs. On a libvirt build machine,
+`sudo scripts/vm exec <vm> '<command>'` runs a command in a build VM, and `sudo scripts/vm cp` copies files in or out,
+through the QEMU guest agent. This works without ssh, including after the VM is locked down. See `scripts/vm --help`.
+
 ## License
 
 All files are licensed under GNU GPL v3.0 only. Refer to the [license file](./LICENSE) for

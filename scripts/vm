@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""Run commands in and copy files to or from a libvirt VM through its QEMU guest agent.
+
+This works without ssh or the console, including after firewalld or setup-machine.sh has locked
+the VM down. The Debian installer adds qemu-guest-agent to every VM it installs under KVM; the
+agent starts about 30 seconds after boot. Needs the libvirt Python bindings, which come with
+virt-manager. Only works on VMs, not real hardware.
+
+  sudo scripts/vm exec [options] <vm> <command>
+  sudo scripts/vm cp <src> <dst>
+
+Run `scripts/vm exec --help` or `scripts/vm cp --help` for details.
+"""
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+import posixpath
+import shlex
+import stat
+import sys
+import time
+from typing import Any, BinaryIO
+
+try:
+    # The bindings have no type information.
+    import libvirt  # type: ignore[import-untyped]
+    import libvirt_qemu  # type: ignore[import-untyped]
+except ImportError:
+    sys.exit("vm: needs the libvirt Python bindings (Debian package python3-libvirt)")
+
+# Writes larger than about 64 KiB hang the guest agent; reads must stay well under libvirt's
+# 10 MiB response limit once base64-encoded.
+WRITE_CHUNK_SIZE = 64 * 1024
+READ_CHUNK_SIZE = 1024 * 1024
+AGENT_TIMEOUT_SECONDS = 30
+POLL_INTERVAL_SECONDS = 0.2
+KILL_GRACE_SECONDS = 10
+
+
+class VmError(Exception):
+    pass
+
+
+class Guest:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        uri = os.environ.get("LIBVIRT_DEFAULT_URI", "qemu:///system")
+        try:
+            self.domain = libvirt.open(uri).lookupByName(name)
+        except libvirt.libvirtError as error:
+            raise VmError(error.get_error_message()) from None
+
+    def agent(self, execute: str, arguments: dict[str, Any] | None = None) -> Any:
+        command: dict[str, Any] = {"execute": execute}
+        if arguments:
+            command["arguments"] = arguments
+        try:
+            response = libvirt_qemu.qemuAgentCommand(
+                self.domain, json.dumps(command), AGENT_TIMEOUT_SECONDS, 0
+            )
+        except libvirt.libvirtError as error:
+            raise VmError(f"guest agent error: {error.get_error_message()}") from None
+        return json.loads(response)["return"]
+
+    def close_file(self, handle: int) -> None:
+        # Only called on the way out, where an error would hide the one that got us there.
+        with contextlib.suppress(VmError):
+            self.agent("guest-file-close", {"handle": handle})
+
+    def shell(self, script: str, *args: str) -> str:
+        """Runs a short `bash -c` script in the guest and returns its stdout."""
+        request = {"path": "/bin/bash", "arg": ["-c", script, "bash", *args]}
+        pid = self.agent("guest-exec", {**request, "capture-output": True})["pid"]
+        deadline = time.monotonic() + AGENT_TIMEOUT_SECONDS
+        while not (status := self.agent("guest-exec-status", {"pid": pid}))["exited"]:
+            if time.monotonic() > deadline:
+                raise VmError(f"timed out running {script!r}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+        if status.get("exitcode") != 0:
+            error = base64.b64decode(status.get("err-data", "")).decode(errors="replace")
+            raise VmError(error.strip() or f"{script!r} failed")
+        return base64.b64decode(status.get("out-data", "")).decode()
+
+
+class GuestFileTail:
+    """Copies whatever has been appended to a guest file since the last pump()."""
+
+    def __init__(self, guest: Guest, path: str, output: BinaryIO) -> None:
+        self.guest = guest
+        self.output = output
+        self.handle = guest.agent("guest-file-open", {"path": path, "mode": "r"})
+
+    def pump(self) -> int:
+        result = self.guest.agent(
+            "guest-file-read", {"handle": self.handle, "count": READ_CHUNK_SIZE}
+        )
+        data = base64.b64decode(result["buf-b64"])
+        if data:
+            self.output.write(data)
+            self.output.flush()
+        if result["eof"]:
+            # glibc keeps returning EOF once it has seen it; seeking clears that so the next read
+            # picks up anything written since.
+            self.guest.agent(
+                "guest-file-seek", {"handle": self.handle, "offset": 0, "whence": "cur"}
+            )
+        return len(data)
+
+    def close(self) -> None:
+        self.guest.close_file(self.handle)
+
+
+class GuestProcess:
+    """A command running in the guest, writing its output to files there.
+
+    libvirt would otherwise hold all output until the command exits, and fail on more than about
+    7 MB of it.
+    """
+
+    def __init__(
+        self, guest: Guest, command: str, user: str, tty: bool, input_data: bytes | None
+    ) -> None:
+        self.guest = guest
+        self.tty = tty
+        account, self.log_dir = guest.shell(
+            'getent passwd -- "$1" | cut -d: -f3,6 | grep . ||'
+            ' { echo "no such user in the guest: $1" >&2; exit 1; }\n'
+            'd=$(mktemp -d /var/tmp/vm-exec.XXXXXX) && : >"$d/out" && : >"$d/err" && echo "$d"',
+            user,
+        ).splitlines()
+        uid, home = account.split(":", 1)
+
+        # Like sudo: HOME, USER, and LOGNAME are the user's, and the rest of the environment and
+        # the working directory (/) are left alone.
+        argv = ["env", f"HOME={home}", f"USER={user}", f"LOGNAME={user}"]
+        argv += ["/bin/bash", "-c", command]
+        if user != "root":
+            argv = ["runuser", "-u", user, "--", *argv]
+        # setsid makes the command the leader of a new process group, so stop() can kill all of it.
+        if tty:
+            # script(1) runs the command on a pseudo-terminal, so it line-buffers its output and
+            # behaves as it would over ssh. It copies the terminal's output, stdout and stderr
+            # together, to its own stdout; its log file (which gets a header) is unused.
+            wrapper = 'SHELL=/bin/bash exec setsid script -qec "$2" /dev/null >"$1/out"'
+            wrapper_args = [self.log_dir, shlex.join(argv)]
+        else:
+            wrapper = 'd=$1; shift; exec setsid "$@" >"$d/out" 2>"$d/err"'
+            wrapper_args = [self.log_dir, *argv]
+        # Setting the login UID, as PAM does at an ssh or console login, makes `logname` work; the
+        # tb-* and setup scripts use it to find the build user. The kernel allows this because the
+        # agent runs as root with no login UID. If it fails anyway, the command runs without one.
+        wrapper = 'echo "$1" 2>/dev/null >/proc/self/loginuid; shift; ' + wrapper
+        wrapper_args = [uid, *wrapper_args]
+        request: dict[str, Any] = {"path": "/bin/sh", "arg": ["-c", wrapper, "sh", *wrapper_args]}
+        if input_data is not None:
+            request["input-data"] = base64.b64encode(input_data).decode()
+        self.pid = guest.agent("guest-exec", request)["pid"]
+        self.stopped: tuple[str, int] | None = None  # (message, exit status) once stopped
+
+    @property
+    def output_paths(self) -> list[str]:
+        return [f"{self.log_dir}/out"] + ([] if self.tty else [f"{self.log_dir}/err"])
+
+    def stop(self, message: str, exit_status: int) -> float:
+        """Kills the command and anything it started; returns when to stop waiting for that."""
+        if self.stopped:
+            # A second Ctrl-C, or a command that ignores SIGTERM.
+            raise VmError(
+                f"guest pid {self.pid} may still be running; its output is in {self.log_dir}"
+            )
+        self.stopped = (message, exit_status)
+        self.guest.shell('kill -TERM -- -"$1" 2>/dev/null || true', str(self.pid))
+        return time.monotonic() + KILL_GRACE_SECONDS
+
+    def stream(self, timeout: float | None) -> int:
+        """Copies the command's output as it runs, and returns its exit status, as a shell would."""
+        tails = [GuestFileTail(self.guest, f"{self.log_dir}/out", sys.stdout.buffer)]
+        if not self.tty:
+            tails.append(GuestFileTail(self.guest, f"{self.log_dir}/err", sys.stderr.buffer))
+        deadline = None if timeout is None else time.monotonic() + timeout
+        try:
+            while True:
+                try:
+                    status = self.guest.agent("guest-exec-status", {"pid": self.pid})
+                    # sum() rather than any(), which would skip the rest once one copied something.
+                    copied = sum(tail.pump() for tail in tails)
+                    if status["exited"]:
+                        while sum(tail.pump() for tail in tails):
+                            pass
+                        break
+                    if deadline is not None and time.monotonic() > deadline:
+                        deadline = self.stop(f"timed out after {timeout:g}s", 124)
+                    elif not copied:
+                        time.sleep(POLL_INTERVAL_SECONDS)
+                except KeyboardInterrupt:
+                    deadline = self.stop("interrupted", 130)
+        finally:
+            for tail in tails:
+                tail.close()
+
+        self.guest.shell('rm -rf -- "$1"', self.log_dir)
+        if self.stopped:
+            message, exit_status = self.stopped
+            print(f"vm: {message}; killed guest pid {self.pid}", file=sys.stderr)
+            return exit_status
+        if "signal" in status:
+            print(f"vm: command killed by signal {status['signal']}", file=sys.stderr)
+            return 128 + int(status["signal"])
+        return int(status.get("exitcode", 0))
+
+
+def exec_command(args: argparse.Namespace) -> int:
+    if args.detach and args.timeout is not None:
+        raise VmError("--timeout can't be used with --detach")
+    guest = Guest(args.vm)
+    input_data = sys.stdin.buffer.read() if args.stdin else None
+    process = GuestProcess(guest, args.command, args.user, args.tty, input_data)
+    if args.detach:
+        paths = " and ".join(process.output_paths)
+        print(f"vm: started guest pid {process.pid}; its output is in {paths}", file=sys.stderr)
+        return 0
+    return process.stream(args.timeout)
+
+
+def split_vm_path(spec: str) -> tuple[str | None, str]:
+    vm, sep, path = spec.partition(":")
+    return (vm, path) if sep and vm and path.startswith("/") else (None, spec)
+
+
+# Like cp: copying onto a directory copies into it, a new file gets the source's mode minus a
+# 022 umask, and an existing file keeps its mode. Creating the file first also keeps the agent
+# from creating it world-writable. Prints the path written. Arguments: <dst> <mode> <basename>.
+PREPARE_DESTINATION = """\
+p=$1; if [ -d "$p" ]; then p=${p%/}/$3; fi
+if [ -d "$p" ]; then echo "$p: is a directory" >&2; exit 1; fi
+if [ ! -e "$p" ]; then install -m "$2" /dev/null "$p" && new=1 || exit; fi
+"""
+
+# Run as the new owner with the staged file on stdin. Arguments: <dst> <mode> <basename> <group>.
+# A new file is writable until it's written, so a read-only source mode doesn't lock out the owner.
+WRITE_AS_OWNER = (
+    PREPARE_DESTINATION
+    + """\
+if ! {
+  { [ -z "$new" ] || chmod u+w -- "$p"; } &&
+  cat >"$p" &&
+  { [ -z "$4" ] || chgrp -- "$4" "$p"; } &&
+  { [ -z "$new" ] || chmod -- "$2" "$p"; }
+}; then
+  [ -z "$new" ] || rm -f -- "$p"; exit 1
+fi
+printf %s "$p"
+"""
+)
+
+
+def write_guest_file(guest: Guest, guest_path: str, local: BinaryIO) -> None:
+    handle = guest.agent("guest-file-open", {"path": guest_path, "mode": "wb"})
+    try:
+        while chunk := local.read(WRITE_CHUNK_SIZE):
+            request = {"handle": handle, "buf-b64": base64.b64encode(chunk).decode()}
+            written = guest.agent("guest-file-write", request)["count"]
+            if written != len(chunk):
+                raise VmError(
+                    f"short write to {guest.name}:{guest_path} ({written} of {len(chunk)} bytes)"
+                )
+    finally:
+        guest.close_file(handle)
+
+
+def copy_to_vm(local_path: str, guest: Guest, guest_path: str, owner: str | None) -> None:
+    with open(local_path, "rb") as local:
+        mode = stat.S_IMODE(os.fstat(local.fileno()).st_mode) & ~0o022
+        args = [guest_path, f"{mode:o}", os.path.basename(local_path)]
+        if not owner:
+            write_guest_file(
+                guest, guest.shell(PREPARE_DESTINATION + 'printf %s "$p"', *args), local
+            )
+            return
+
+        # Root writing to a path the owner controls would follow any symlink they put there, so
+        # stage the data where only root can reach it, and have the owner write the destination.
+        user, _, group = owner.partition(":")
+        staged = guest.shell("mktemp /var/tmp/vm-cp.XXXXXX").strip()
+        try:
+            write_guest_file(guest, staged, local)
+            guest.shell(
+                'exec runuser -u "$1" -- /bin/bash -c "$2" bash "${@:4}" <"$3"',
+                user,
+                WRITE_AS_OWNER,
+                staged,
+                *args,
+                group,
+            )
+        finally:
+            guest.shell('rm -f -- "$1"', staged)
+
+
+def copy_from_vm(guest: Guest, guest_path: str, local_path: str) -> None:
+    if os.path.isdir(local_path):
+        local_path = os.path.join(local_path, posixpath.basename(guest_path))
+    handle = guest.agent("guest-file-open", {"path": guest_path, "mode": "rb"})
+    try:
+        with open(local_path, "wb") as local:
+            while True:
+                request = {"handle": handle, "count": READ_CHUNK_SIZE}
+                result = guest.agent("guest-file-read", request)
+                local.write(base64.b64decode(result["buf-b64"]))
+                if result["eof"]:
+                    break
+    finally:
+        guest.close_file(handle)
+
+
+def copy(args: argparse.Namespace) -> int:
+    src_vm, src_path = split_vm_path(args.src)
+    dst_vm, dst_path = split_vm_path(args.dst)
+    try:
+        if dst_vm and not src_vm:
+            copy_to_vm(src_path, Guest(dst_vm), dst_path, args.chown)
+        elif src_vm and not dst_vm:
+            if args.chown:
+                raise VmError("--chown only applies when copying into the VM")
+            copy_from_vm(Guest(src_vm), src_path, dst_path)
+        else:
+            raise VmError("exactly one of <src> and <dst> must be <vm>:/absolute/path")
+    except OSError as error:
+        raise VmError(str(error)) from None
+    return 0
+
+
+EXEC_DESCRIPTION = """\
+Runs <command> under `/bin/bash -c` in the guest, as root unless --user is given, and exits
+with its exit status. Like sudo, it sets HOME, USER, and LOGNAME for the user, leaves the rest of
+the environment, and runs in /. It also sets the login UID, as an ssh or console login would, so
+`logname` prints the user.
+
+Ctrl-C kills the command and anything it started. If vm exec is killed some other way (for
+example, its terminal closes), the command keeps running, writing to /var/tmp/vm-exec.*/ in the
+guest. If the guest reboots, the command dies and vm exec fails with a guest agent error.
+"""
+
+EXEC_EXAMPLES = r"""
+sudo scripts/vm exec offline 'tail -5 /var/tmp/setup-machine.log'
+
+# setup-machine.sh as vx, answering VxCentralScan, QA image
+printf '2\ny\n' | sudo scripts/vm exec -u vx --stdin vxcentralscan \
+  'cd ~/code/vxsuite-complete-system && ./setup-machine.sh'
+"""
+
+CP_DESCRIPTION = """\
+Copies one file. Exactly one of <src> and <dst> is <vm>:/absolute/path.
+
+Like cp, copying onto a directory copies into it, a new file in the guest gets the source file's
+mode minus 022, and an existing file keeps its mode. New files are owned by root unless --chown
+is given.
+"""
+
+
+def main() -> None:
+    # libvirt prints every error to stderr by default; report them once, from main().
+    libvirt.registerErrorHandler(lambda _context, _error: None, None)
+
+    parser = argparse.ArgumentParser(
+        prog="vm", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    subcommands = parser.add_subparsers(dest="subcommand", required=True)
+
+    exec_parser = subcommands.add_parser(
+        "exec",
+        help="run a command in the VM",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=EXEC_DESCRIPTION,
+    )
+    exec_parser.add_argument(
+        "-u", "--user", default="root", help="run the command as this user (default: root)"
+    )
+    exec_parser.add_argument(
+        "-i",
+        "--stdin",
+        action="store_true",
+        help="pass stdin to the command; it's read to EOF first, so it's for piping in answers,"
+        " not typing at a prompt (default: /dev/null)",
+    )
+    exec_parser.add_argument(
+        "-t",
+        "--tty",
+        action="store_true",
+        help="run the command on a pseudo-terminal, for programs that hold back output otherwise"
+        " (Python does); merges stderr into stdout and echoes --stdin input",
+    )
+    exec_parser.add_argument(
+        "-d",
+        "--detach",
+        action="store_true",
+        help="start the command, print where its output goes, and exit",
+    )
+    exec_parser.add_argument(
+        "--timeout",
+        type=float,
+        help="kill the command after this many seconds and exit with 124; not with --detach"
+        " (default: none)",
+    )
+    exec_parser.add_argument("vm")
+    exec_parser.add_argument("command")
+    # A group with no arguments, so the examples get a heading styled like the others.
+    exec_parser.add_argument_group("examples", EXEC_EXAMPLES.lstrip("\n"))
+    exec_parser.set_defaults(run=exec_command)
+
+    cp_parser = subcommands.add_parser(
+        "cp",
+        help="copy a file to or from the VM",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=CP_DESCRIPTION,
+    )
+    cp_parser.add_argument(
+        "--chown",
+        metavar="USER[:GROUP]",
+        help="when copying into the VM, write the file as USER, who must be able to write there;"
+        " GROUP must be one of USER's groups (default: USER's login group)",
+    )
+    cp_parser.add_argument("src", help="local path or <vm>:/absolute/path")
+    cp_parser.add_argument("dst", help="local path or <vm>:/absolute/path")
+    cp_parser.set_defaults(run=copy)
+
+    args = parser.parse_args()
+    try:
+        sys.exit(args.run(args))
+    except VmError as error:
+        sys.exit(f"vm: {error}")
+
+
+if __name__ == "__main__":
+    main()
