@@ -1,10 +1,10 @@
 repos:
   vxsuite-complete-system:
-    version: cbf4284a0f1292fb60caf211c09e8e269b3d8e5f # vxpollbook-v1.2.2-rc1
+    version: 4a9f6e8d95b8906688610f5e783ab5c1262c5610 # vxpollbook-v1.2.2-rc2
   vxsuite:
-    version: 2b1d0f1ca3c017f6290e65033a945ec61372909d # vxpollbook-v1.2.2-rc1
+    version: 49c791f9d219cf232e8607f0aebfced737111920 # vxpollbook-v1.2.2-rc2
   kiosk-browser:
-    version: 3212a0f71a2e076ce791d4120a3985cf6339eb72 # vxpollbook-v1.2.2-rc1
+    version: 3212a0f71a2e076ce791d4120a3985cf6339eb72 # vxpollbook-v1.2.2-rc2
 virt_image_path: "/var/lib/libvirt/images"
 vm_name: "debian-vxpollbook-v1.2.2"
 vm_disk_size_gb: 35
