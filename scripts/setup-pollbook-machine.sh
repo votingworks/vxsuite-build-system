@@ -216,6 +216,17 @@ sudo rsync -a "${rsync_excludes[@]}" "${local_user_home_dir}/code/vxsuite/" /vx/
 sudo ln -s /vx/code/vxpollbook /vx/services/vxpollbook
 sudo ln -s /vx/code/run-vxpollbook.sh /vx/services/run-vxpollbook.sh
 
+# Copy and symlink Playwright Chromium to the path that Playwright will expect when run as
+# vx-services. The app only launches Chromium headless, which Playwright runs from
+# chromium_headless_shell-*, so leave out the full Chromium and ffmpeg (~600M) to save
+# space on the root partition.
+sudo mkdir -p /vx/code/ms-playwright
+sudo cp -rp "${local_user_home_dir}"/.cache/ms-playwright/chromium_headless_shell-* /vx/code/ms-playwright/
+sudo cp -rp "${local_user_home_dir}/.cache/vx-playwright-deps" /vx/code/
+sudo mkdir -p /vx/services/.cache
+sudo ln -s /vx/code/ms-playwright /vx/services/.cache/ms-playwright
+sudo ln -s /vx/code/vx-playwright-deps /vx/services/.cache/vx-playwright-deps
+
 # symlink to vxsuite so paths dont break
 sudo ln -s /vx/code/vxpollbook /vx/code/vxsuite
 

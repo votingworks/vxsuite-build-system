@@ -16,4 +16,5 @@ if [ -z "${WORKSPACE:-}" ]; then
 fi
 
 export NODE_ENV=production
+export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
 (trap 'kill 0' SIGINT SIGHUP; make -C vxpollbook/apps/pollbook/backend run & make -C vxpollbook/apps/pollbook/frontend run) | logger -S 4096 --tag votingworksapp
