@@ -1,0 +1,32 @@
+{
+  "nodejs": {
+    "24.22.3": "sha256-SMo6qKmwITM1aSLvT8gCAOAFmMgKTvRG98OaRZIiWT0="
+  },
+  "pnpm": {
+    "12.16.1": {
+      "srcHash": "sha256-JxemhwZMZi2UIGOFgAzu3X+aHM/C0p36p6OSPbAC61Y=",
+      "cargoHash": "sha256-Pk7FCey8fR7SIl1BeFTMmmsvzxgqNlTSBfZBe9hPlcE="
+    },
+    "12.9.1": {
+      "srcHash": "sha256-inKhKFbI0M1exWL3jDhBmd+VnSwnGdxYOM4LTvs2Vuw=",
+      "cargoHash": "sha256-NGefDu4dGMC2RGrTPeYBuRrG+Gb8jnx9+SbyK8WPd9E="
+    }
+  },
+  "pnpmDeps": {
+    "47a7e674a0e97a5d1c98489b0d0f6f46bf81fe0ea00f1429b1cba2b0d90857ad": "sha256-rQh/KQfMeON1qCzyvAMBNiWqUncgfvS+DlzOR9cpA9M=",
+    "6d8695ab2448e204b50ca37c0d5550e90940c61e47623faa105c82e29b520d9c": "sha256-Co1tX4fmjO21Z37PhVETFoOEWVRfXWwe9r5f6fa1OA8="
+  },
+  "playwright": {
+    "1.55.1": {
+      "chromiumRevision": "1193",
+      "headlessShellHash": "sha256-TlNj0syydZQGRQE0Szu0TLVI8cr/R76ND2V/Mrrn5BI="
+    }
+  },
+  "electron": {
+    "44.9.2": "sha256-Gq3nkLrWUkxC8lfwmRQdgR8hhZXG6GXMGXXAQhWL1Do="
+  },
+  "opensslFips": {
+    "version": "3.0.9",
+    "hash": "sha256-6xqwR4FHQ2D3fDGKuJ2MWgOrw45j1lpgPKu/GwCh3JA="
+  }
+}
