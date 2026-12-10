@@ -1,0 +1,5 @@
+
+# VxDev: Node, pnpm and Rust for the current ~/code/vxsuite checkout (see vx-toolchain).
+if command -v vx-toolchain >/dev/null && [ -f "$HOME/code/vxsuite/package.json" ]; then
+  eval "$(vx-toolchain env 2>/dev/null)"
+fi

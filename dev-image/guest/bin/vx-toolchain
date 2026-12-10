@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Node, pnpm and Rust exactly as a checkout asks for them (.nvmrc, package.json's packageManager,
+# rust-toolchain.toml), side by side so switching refs is cheap.
+#
+#   vx-toolchain ensure [dir]   install what's missing, then print the env
+#   vx-toolchain env [dir]      print `export PATH=...` for what's installed (no downloads)
+#
+# Use as: eval "$(vx-toolchain ensure)"
+set -euo pipefail
+cmd=${1:-env}
+repo=${2:-${VXSUITE_DIR:-$HOME/code/vxsuite}}
+root=${VXDEV_TOOLCHAINS:-/opt/vxdev/toolchains}
+log() { echo "$*" >&2; }
+
+[[ -f $repo/package.json ]] || { log "vx-toolchain: no package.json in $repo"; exit 1; }
+
+nvmrc=$repo/.nvmrc
+# Repos without an .nvmrc (e.g. kiosk-browser) use vxsuite's.
+[[ -f $nvmrc ]] || nvmrc=${VXSUITE_DIR:-$HOME/code/vxsuite}/.nvmrc
+node_ver=$(tr -d ' v\r\n' <"$nvmrc" 2>/dev/null || true)
+if [[ $node_ver =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ $cmd == ensure ]]; then
+  node_ver=$(curl -fsSL https://nodejs.org/dist/index.json |
+    jq -r --arg p "v$node_ver." 'map(.version | select(startswith($p))) | first | ltrimstr("v")')
+fi
+
+pm=$(jq -r '.packageManager // empty' "$repo/package.json")
+pnpm_ver= pnpm_major=
+if [[ $pm == pnpm@* ]]; then
+  pnpm_ver=${pm#pnpm@}
+  pnpm_ver=${pnpm_ver%%+*}
+else
+  # Older refs have no packageManager: use the newest pnpm of the major that engines.pnpm or the
+  # lockfile format implies.
+  pnpm_major=$(jq -r '.engines.pnpm // empty' "$repo/package.json" | grep -oE '[0-9]+' | head -1 || true)
+  if [[ -z $pnpm_major && -f $repo/pnpm-lock.yaml ]]; then
+    case $(sed -n "s/^lockfileVersion: *['\"]*\([0-9.]*\).*/\1/p" "$repo/pnpm-lock.yaml") in
+    5.3) pnpm_major=6 ;;
+    5.4) pnpm_major=7 ;;
+    6.*) pnpm_major=8 ;;
+    9.*) pnpm_major=9 ;;
+    esac
+  fi
+  if [[ -n $pnpm_major ]]; then
+    pnpm_ver=$(find "$root" -maxdepth 1 -name "pnpm-$pnpm_major.*" -printf '%f\n' 2>/dev/null |
+      sed 's/^pnpm-//' | sort -V | tail -1)
+  fi
+fi
+
+rust_chan=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust-toolchain.toml" 2>/dev/null || true)
+rust_components=$(sed -n 's/^components *= *\[\(.*\)\]/\1/p' "$repo/rust-toolchain.toml" 2>/dev/null | tr -d '" ' | tr , ' ' || true)
+needs_rust=false
+if [[ -n $rust_chan ]] || git -C "$repo" ls-files 2>/dev/null | grep -q 'Cargo\.toml$'; then
+  needs_rust=true
+fi
+
+node_dir=$root/node-$node_ver
+export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
+
+ensure_node() {
+  [[ -f $node_dir/.complete ]] && return
+  log "vx-toolchain: installing Node $node_ver"
+  local base=https://nodejs.org/dist/v$node_ver tarball=node-v$node_ver-linux-x64.tar.xz tmp
+  tmp=$(mktemp -d)
+  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
+  curl -fsSL "$base/$tarball" -o "$tmp/$tarball"
+  (cd "$tmp" && grep "  $tarball\$" SHASUMS256.txt | sha256sum -c --quiet -)
+  rm -rf "$node_dir"
+  mkdir -p "$node_dir"
+  tar -xJf "$tmp/$tarball" -C "$node_dir" --strip-components=1
+  rm -rf "$tmp"
+  touch "$node_dir/.complete"
+}
+
+ensure_pnpm() {
+  if [[ -n $pnpm_major ]]; then
+    pnpm_ver=$(PATH=$node_dir/bin:$PATH npm view "pnpm@^$pnpm_major" version --json |
+      jq -r 'if type == "array" then last else . end')
+    log "vx-toolchain: no packageManager in package.json; using pnpm $pnpm_ver"
+  fi
+  [[ -z $pnpm_ver || -f $root/pnpm-$pnpm_ver/.complete ]] && return
+  log "vx-toolchain: installing pnpm $pnpm_ver"
+  rm -rf "$root/pnpm-$pnpm_ver"
+  PATH=$node_dir/bin:$PATH npm install --global --prefix "$root/pnpm-$pnpm_ver" --no-fund --no-audit "pnpm@$pnpm_ver" >&2
+  touch "$root/pnpm-$pnpm_ver/.complete"
+}
+
+ensure_rust() {
+  $needs_rust || return 0
+  if [[ ! -x $CARGO_HOME/bin/rustup ]]; then
+    log "vx-toolchain: installing rustup"
+    local url=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init tmp
+    tmp=$(mktemp -d)
+    curl -fsSL "$url" -o "$tmp/rustup-init"
+    echo "$(curl -fsSL "$url.sha256" | cut -d' ' -f1)  $tmp/rustup-init" | sha256sum -c --quiet -
+    chmod +x "$tmp/rustup-init"
+    "$tmp/rustup-init" -y --quiet --profile minimal --default-toolchain none --no-modify-path >&2
+    rm -rf "$tmp"
+  fi
+  local chan=${rust_chan:-stable} c args=(-c rustfmt -c clippy)
+  for c in $rust_components; do args+=(-c "$c"); done
+  if ! "$CARGO_HOME/bin/rustup" run "$chan" rustc --version >/dev/null 2>&1; then
+    log "vx-toolchain: installing Rust $chan"
+    "$CARGO_HOME/bin/rustup" toolchain install "$chan" --profile minimal "${args[@]}" >&2
+  fi
+  "$CARGO_HOME/bin/rustup" default "$chan" >/dev/null 2>&1 || true
+}
+
+case $cmd in
+ensure)
+  [[ -n $node_ver ]] || { log "vx-toolchain: no .nvmrc in $repo"; exit 1; }
+  ensure_node
+  ensure_pnpm
+  ensure_rust
+  ;;
+env) ;;
+*) log "usage: vx-toolchain ensure|env [dir]"; exit 2 ;;
+esac
+
+path=$CARGO_HOME/bin
+[[ -n $pnpm_ver && -f $root/pnpm-$pnpm_ver/.complete ]] && path=$root/pnpm-$pnpm_ver/bin:$path
+if [[ -f $node_dir/.complete ]]; then
+  path=$node_dir/bin:$path
+elif [[ $cmd == env ]]; then
+  log "vx-toolchain: Node $node_ver for this checkout isn't installed; run: eval \"\$(vx-toolchain ensure)\""
+fi
+echo "export PATH=\"$path:\${PATH}\""

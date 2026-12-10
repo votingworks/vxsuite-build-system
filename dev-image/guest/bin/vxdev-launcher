@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Starts the launcher's local server if needed and opens its window.
+#   vxdev-launcher [--server-only]
+set -euo pipefail
+port=${VXDEV_LAUNCHER_PORT:-4567}
+url=http://127.0.0.1:$port
+if ! curl -sf -o /dev/null "$url/api/ping"; then
+  mkdir -p "$HOME/.local/state"
+  setsid python3 /opt/vxdev/launcher/server.py >>"$HOME/.local/state/vxdev-launcher.log" 2>&1 </dev/null &
+  for _ in $(seq 50); do
+    curl -sf -o /dev/null "$url/api/ping" && break
+    sleep 0.2
+  done
+fi
+[[ ${1:-} == --server-only ]] && exit 0
+exec chromium --app="$url/" --class=VxDevLauncher --user-data-dir="$HOME/.config/vxdev-launcher-chromium" \
+  --window-size=1240,900 --no-first-run --no-default-browser-check --password-store=basic

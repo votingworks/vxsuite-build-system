@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Copies the running VxDev system onto another disk and makes it bootable (UEFI and BIOS).
+# Typical use: write the image to a USB stick, boot a machine from it, then install to its
+# internal disk with this.
+#   sudo vxdev-install-to-disk /dev/nvme0n1 [--yes]
+set -euo pipefail
+target=${1:?usage: vxdev-install-to-disk <disk> [--yes]}
+[[ $(id -u) == 0 ]] || exec sudo "$0" "$@"
+[[ -b $target && $(lsblk -dno TYPE "$target") == disk ]] || { echo "$target is not a disk" >&2; exit 1; }
+root_disk=/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+[[ $(readlink -f "$target") != $(readlink -f "$root_disk") ]] || { echo "$target is the disk VxDev is running from" >&2; exit 1; }
+
+lsblk -o NAME,SIZE,MODEL,FSTYPE,LABEL,MOUNTPOINTS "$target"
+if [[ ${2:-} != --yes ]]; then
+  read -rp "Erase everything on $target and install VxDev? Type yes: " answer
+  [[ $answer == yes ]] || exit 1
+fi
+
+part() { if [[ $target =~ [0-9]$ ]]; then echo "${target}p$1"; else echo "$target$1"; fi; }
+mnt=$(mktemp -d)
+cleanup() {
+  for m in dev/pts dev proc sys/firmware/efi/efivars sys run boot/efi ""; do
+    mountpoint -q "$mnt/$m" && umount -l "$mnt/$m"
+  done
+  rmdir "$mnt" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+echo "==> Partitioning $target"
+umount -q "$target"* 2>/dev/null || true
+wipefs -aq "$target"
+sgdisk -Zo -n 1:0:+1M -t 1:EF02 -c 1:bios -n 2:0:+512M -t 2:EF00 -c 2:esp -n 3:0:0 -t 3:8300 -c 3:root "$target"
+partprobe "$target"
+udevadm settle
+mkfs.vfat -F 32 -n EFI "$(part 2)"
+mkfs.ext4 -q -F -L vxdev-root "$(part 3)"
+
+echo "==> Copying the system (this takes a while)"
+mount "$(part 3)" "$mnt"
+mkdir -p "$mnt/boot/efi"
+mount "$(part 2)" "$mnt/boot/efi"
+rsync -aHAXx --numeric-ids --info=progress2 \
+  --exclude='/tmp/*' --exclude='/var/tmp/*' --exclude='/swapfile' --exclude='/var/cache/apt/archives/*.deb' \
+  / "$mnt/"
+rsync -aHx /boot/efi/ "$mnt/boot/efi/"
+
+echo "==> Configuring the new system"
+root_uuid=$(blkid -s UUID -o value "$(part 3)")
+esp_uuid=$(blkid -s UUID -o value "$(part 2)")
+cat >"$mnt/etc/fstab" <<FSTAB
+UUID=$root_uuid / ext4 rw,discard,errors=remount-ro 0 1
+UUID=$esp_uuid /boot/efi vfat umask=0077 0 1
+FSTAB
+truncate -s 0 "$mnt/etc/machine-id"
+rm -f "$mnt"/etc/ssh/ssh_host_*
+
+for m in dev dev/pts proc sys run; do mount --bind "/$m" "$mnt/$m"; done
+[[ -d /sys/firmware/efi/efivars ]] && mount --bind /sys/firmware/efi/efivars "$mnt/sys/firmware/efi/efivars"
+chroot "$mnt" grub-install --target=i386-pc "$target"
+chroot "$mnt" grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram
+if [[ -d /sys/firmware/efi ]]; then
+  chroot "$mnt" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=debian ||
+    echo "warning: couldn't add a UEFI boot entry; the disk still boots via the fallback path" >&2
+fi
+chroot "$mnt" update-initramfs -u
+chroot "$mnt" update-grub
+sync
+echo "==> Done. Remove the USB stick and boot from $target."

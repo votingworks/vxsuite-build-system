@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Installs InoTec's DeskPro (SCAMAX) driver from the vendor's install_scamaxusb3.tar.gz, the same
+# way vxsuite-complete-system's setup-machine.sh does for VxCentralScan.
+#   sudo vxdev-install-deskpro-driver <install_scamaxusb3.tar.gz>
+set -euo pipefail
+tarball=$(readlink -f "${1:?usage: vxdev-install-deskpro-driver <install_scamaxusb3.tar.gz>}")
+[[ $(id -u) == 0 ]] || exec sudo "$0" "$tarball"
+config=${VXDEV_COMPLETE_SYSTEM_DIR:-/home/vx/code/vxsuite-complete-system}/config
+for f in deskpro.ini 98-deskpro.rules; do
+  [[ -f $config/$f ]] || { echo "missing $config/$f (needs vxsuite-complete-system with DeskPro support)" >&2; exit 1; }
+done
+deps=(libtiff6 libtiffxx6 liblcms2-2 libusb-1.0-0)
+if ! dpkg-query -W "${deps[@]}" >/dev/null 2>&1; then
+  apt-get update -q
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "${deps[@]}"
+fi
+dir=/opt/inotec/scamaxusb3
+mkdir -p "$dir"/{lib,conf}
+# The driver fails to connect without prof/, and may write profiles there.
+install -d -o root -g plugdev -m 2775 "/var$dir/prof"
+ln -sfn "/var$dir/prof" "$dir/prof"
+tar -xf "$tarball" -C "$dir/lib" --no-same-owner libinoapi.so libinousb.so
+chmod 0644 "$dir"/lib/*.so
+cp "$config/deskpro.ini" "$dir/conf/config.ini"
+cp "$config/98-deskpro.rules" /etc/udev/rules.d/
+udevadm control --reload-rules 2>/dev/null || true
+if ldd "$dir"/lib/libinoapi.so "$dir"/lib/libinousb.so | grep "not found"; then
+  echo "the DeskPro driver is missing the libraries above" >&2
+  exit 1
+fi
+echo "DeskPro driver installed in $dir ($(sha256sum "$tarball" | cut -c1-12))"

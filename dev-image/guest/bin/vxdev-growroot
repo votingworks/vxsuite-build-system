@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Grows the root partition and filesystem to fill the disk (run at boot by vxdev-growroot.service).
+set -euo pipefail
+src=$(findmnt -no SOURCE /)
+disk=/dev/$(lsblk -no PKNAME "$src")
+part=$(cat "/sys/class/block/$(basename "$(readlink -f "$src")")/partition")
+out=$(growpart "$disk" "$part" 2>&1) || { [[ $out == NOCHANGE* ]] && exit 0; echo "$out" >&2; exit 1; }
+echo "$out"
+resize2fs "$src"

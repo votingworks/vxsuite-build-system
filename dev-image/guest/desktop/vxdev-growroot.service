@@ -1,0 +1,11 @@
+[Unit]
+Description=Grow the root filesystem to fill its disk
+After=local-fs.target
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+ExecStart=/opt/vxdev/bin/vxdev-growroot
+
+[Install]
+WantedBy=multi-user.target

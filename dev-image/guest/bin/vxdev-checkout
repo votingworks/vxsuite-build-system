@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Checks out a branch, tag, commit or PR (pr/123 or #123) in ~/code/vxsuite.
+# Branches track origin and fast-forward; everything else is a detached HEAD.
+# Refuses to switch over uncommitted changes unless VXDEV_STASH=1, which stashes them.
+set -euo pipefail
+ref=${1:?usage: vxdev-checkout <branch|tag|sha|pr/N>}
+cd "${VXSUITE_DIR:-$HOME/code/vxsuite}"
+
+git fetch --prune --tags --force origin || echo "warning: git fetch failed; using what's already here" >&2
+
+branch= target=
+if [[ $ref =~ ^(pr/|#)([0-9]+)$ ]]; then
+  git fetch origin "pull/${BASH_REMATCH[2]}/head"
+  target=$(git rev-parse FETCH_HEAD)
+elif git show-ref --verify --quiet "refs/remotes/origin/$ref"; then
+  branch=$ref
+  target=$(git rev-parse "origin/$ref")
+elif target=$(git rev-parse --verify --quiet "$ref^{commit}"); then
+  :
+else
+  git fetch origin "$ref" || { echo "Unknown ref: $ref" >&2; exit 2; }
+  target=$(git rev-parse FETCH_HEAD)
+fi
+
+current_branch=$(git symbolic-ref --quiet --short HEAD || true)
+if [[ $(git rev-parse HEAD) == "$target" && $current_branch == "$branch" ]]; then
+  echo "Already at $ref ($(git rev-parse --short HEAD))"
+  exit 0
+fi
+
+if [[ -n $(git status --porcelain) ]]; then
+  if [[ ${VXDEV_STASH:-0} == 1 ]]; then
+    git stash push --include-untracked -m "vxdev: before switching to $ref"
+    echo "Stashed local changes (git stash list)"
+  else
+    echo "The working tree has uncommitted changes. Commit or stash them, or tick \"Stash my changes\"." >&2
+    git status --short >&2
+    exit 3
+  fi
+fi
+
+if [[ -n $branch ]]; then
+  if git show-ref --verify --quiet "refs/heads/$branch"; then
+    git switch "$branch"
+    git merge --ff-only "origin/$branch" ||
+      echo "warning: local $branch has diverged from origin/$branch; leaving it as is" >&2
+  else
+    git switch --create "$branch" --track "origin/$branch"
+  fi
+else
+  git switch --detach "$target"
+fi
+echo "Now at $(git log -1 --format='%h %s')"

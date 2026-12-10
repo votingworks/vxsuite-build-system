@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal (vxsuite)
+Comment=Terminal in ~/code/vxsuite with its Node, pnpm and Rust
+Exec=sh -c 'kitty --directory "$HOME/code/vxsuite"'
+Icon=kitty

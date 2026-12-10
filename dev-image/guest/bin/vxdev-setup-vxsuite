@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Clones vxsuite to ~/code/vxsuite at a ref and bootstraps it (toolchain, deps, builds).
+set -euo pipefail
+ref=${1:-main}
+dir=${VXSUITE_DIR:-$HOME/code/vxsuite}
+if [[ ! -d $dir/.git ]]; then
+  mkdir -p "$(dirname "$dir")"
+  # Blobless: full history of commits, file contents fetched as refs are checked out.
+  git clone --filter=blob:none "${VXDEV_REPO:-https://github.com/votingworks/vxsuite.git}" "$dir"
+fi
+vxdev-checkout "$ref"
+eval "$(vx-toolchain ensure "$dir")"
+echo "node $(node --version), pnpm $(pnpm --version), $(rustc --version)"
+
+# script/bootstrap finds the home dir via `logname`, which needs a login terminal.
+shim=$(mktemp -d)
+printf '#!/bin/sh\necho %s\n' "$(id -un)" >"$shim/logname"
+chmod +x "$shim/logname"
+cd "$dir"
+pnpm install --frozen-lockfile
+pnpm --recursive --if-present run install:rust-addon
+PATH=$shim:$PATH ./script/bootstrap
+rm -rf "$shim"

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=VS Code (vxsuite)
+Comment=Open ~/code/vxsuite in VS Code
+Exec=sh -c 'code "$HOME/code/vxsuite"'
+Icon=vscode

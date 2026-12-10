@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Clones kiosk-browser to ~/code/kiosk-browser at a ref, builds its .deb and installs it.
+#   vxdev-setup-kiosk-browser [ref]
+set -euo pipefail
+ref=${1:-main}
+dir=$HOME/code/kiosk-browser
+if [[ ! -d $dir/.git ]]; then
+  mkdir -p "$(dirname "$dir")"
+  git clone --filter=blob:none https://github.com/votingworks/kiosk-browser.git "$dir"
+fi
+cd "$dir"
+git fetch --tags --force origin
+git -c advice.detachedHead=false checkout --detach "$(git rev-parse --verify "origin/$ref^{commit}" 2>/dev/null || echo "$ref")"
+eval "$(vx-toolchain ensure "$dir")"
+
+# script/build.sh finds the home dir via `logname`, which needs a login terminal.
+shim=$(mktemp -d)
+printf '#!/bin/sh\necho %s\n' "$(id -un)" >"$shim/logname"
+chmod +x "$shim/logname"
+rm -rf dist
+PATH=$shim:$PATH make install build
+rm -rf "$shim"
+deb=$(ls dist/kiosk-browser_*_amd64.deb | head -1)
+sudo apt-get install -y --reinstall "./$deb"
+echo "Installed $deb"
+# The build tree is only needed to rebuild; this script recreates it.
+rm -rf node_modules dist "$HOME/.cache/electron"

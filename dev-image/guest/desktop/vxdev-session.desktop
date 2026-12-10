@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=VxDev session setup
+Exec=vxdev-session
+NoDisplay=true
+OnlyShowIn=XFCE;

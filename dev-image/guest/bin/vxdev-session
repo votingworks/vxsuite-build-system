@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Per-login setup for the XFCE session: VxDev wallpaper on each new monitor, no screen blanking or locking,
+# and Ctrl+Alt+K to close kiosk-browser.
+wp=/usr/share/vxdev/wallpaper.png
+seen=$HOME/.config/vxdev/wallpaper-monitors
+mkdir -p "$(dirname "$seen")"
+touch "$seen"
+sleep 2
+for m in $(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 { print $NF }'); do
+  grep -qx "$m" "$seen" && continue
+  for ws in 0 1 2 3; do
+    base=/backdrop/screen0/monitor$m/workspace$ws
+    xfconf-query -c xfce4-desktop -p "$base/last-image" -n -t string -s "$wp"
+    xfconf-query -c xfce4-desktop -p "$base/image-style" -n -t int -s 5
+  done
+  echo "$m" >>"$seen"
+done
+xset s off -dpms 2>/dev/null || true
+xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>k' -n -t string -s 'pkill -x kiosk-browser'
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/lock-screen-suspend-hibernate -n -t bool -s false
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-ac -n -t int -s 0
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-battery -n -t int -s 0
+xfconf-query -c xfce4-session -p /shutdown/LockScreen -n -t bool -s false
+xfconf-query -c xfce4-session -p /general/LockCommand -n -t string -s true

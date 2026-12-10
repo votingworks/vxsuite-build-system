@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=VxDev Launcher
+Comment=Build and run a VxSuite app at any branch, tag or commit
+Exec=vxdev-launcher
+Icon=vxdev

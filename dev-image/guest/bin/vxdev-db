@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Starts PostgreSQL and creates or migrates the dev database for VxHub/VxDesign.
+#   vxdev-db <backend dir>
+set -euo pipefail
+be=${1:?usage: vxdev-db <backend dir>}
+sudo systemctl start postgresql
+for _ in $(seq 30); do sudo -u postgres pg_isready -q && break; sleep 1; done
+if [[ $(sudo -u postgres psql -tAc "select 1 from pg_database where datname = 'design'") == 1 ]]; then
+  echo "Migrating the design database"
+  pnpm --dir "$be" --if-present run db:migrations:run-dev
+else
+  echo "Creating the design database with dev data"
+  pnpm --dir "$be" --if-present run db:reset-dev
+fi

@@ -1,0 +1,24 @@
+{
+  "security.workspace.trust.enabled": false,
+  "telemetry.telemetryLevel": "off",
+  "update.mode": "manual",
+  "window.titleBarStyle": "custom",
+  "workbench.startupEditor": "none",
+  "workbench.colorCustomizations": {
+    "titleBar.activeBackground": "#4d2692",
+    "titleBar.activeForeground": "#ffffff",
+    "titleBar.inactiveBackground": "#3b1d70",
+    "titleBar.inactiveForeground": "#d9ccf5",
+    "activityBar.background": "#2a174a",
+    "activityBar.foreground": "#ffffff",
+    "activityBar.inactiveForeground": "#b59ae0",
+    "activityBarBadge.background": "#b591f3",
+    "activityBarBadge.foreground": "#2a174a",
+    "statusBar.background": "#4d2692",
+    "statusBar.foreground": "#ffffff",
+    "statusBar.noFolderBackground": "#2a174a",
+    "focusBorder": "#7a52c7",
+    "button.background": "#4d2692",
+    "button.hoverBackground": "#5f35ad"
+  }
+}

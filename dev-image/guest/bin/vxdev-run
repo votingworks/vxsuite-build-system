@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Checks out a ref, installs its toolchain and dependencies, builds an app and starts its dev servers.
+#   vxdev-run <branch|tag|sha|pr/N> <app>     e.g. vxdev-run v4.1.1 scan
+# Prints "::step::<name>" markers that the launcher shows as progress.
+set -euo pipefail
+ref=${1:?usage: vxdev-run <ref> <app>} app=${2:?usage: vxdev-run <ref> <app>}
+repo=${VXSUITE_DIR:-$HOME/code/vxsuite}
+step() { echo "::step::$1"; }
+
+step checkout
+vxdev-checkout "$ref"
+cd "$repo"
+fe=apps/$app/frontend be=apps/$app/backend
+[[ -f $fe/package.json ]] || { echo "$app doesn't exist at $ref (no $fe)" >&2; exit 2; }
+
+step toolchain
+eval "$(vx-toolchain ensure "$repo")"
+echo "node $(node --version), pnpm $(pnpm --version), $(rustc --version)"
+
+step install
+pnpm install --frozen-lockfile
+# Rust addons build with --offline, so their crates are fetched here (as vxsuite's CI does).
+pnpm --recursive --if-present run install:rust-addon
+
+step build
+# The app's build pulls in the libraries it depends on (cached by turbo where the ref has it).
+[[ -f $be/package.json ]] && pnpm --dir "$be" build
+pnpm --dir "$fe" build
+
+if [[ $app == hub || $app == design ]]; then
+  vxdev-db "$be"
+fi
+
+step start
+exec pnpm --dir "$fe" start
