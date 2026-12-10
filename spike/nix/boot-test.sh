@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: [SB_KEYS=<dir with PK/KEK/DB.crt>] boot-test.sh <image.raw> <workdir> [boots]
+# usage: [SB_KEYS=<dir with PK/KEK/DB.crt>] [DISK_IF=nvme] [DISK_GROW=+2G] boot-test.sh <image.raw> <workdir> [boots]
 # SB_KEYS boots with Secure Boot enforced and only those keys enrolled (no Microsoft keys).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

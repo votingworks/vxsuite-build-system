@@ -21,8 +21,9 @@ There is no nixpkgs fork. The equivalent of today's apt snapshot is the nixpkgs 
 | `modules/kiosk.nix` | X + openbox + kiosk-browser on tty1 as `vx-ui` |
 | `modules/appliance.nix` | Shared appliance: UKI, dm-verity erofs `/nix/store`, tmpfs `/`, TPM-encrypted `/var` created on first boot; `vx.machineType`, `vx.qa`; `/vx/config` machine files, sudoers, pcscd polkit rule |
 | `modules/vxscan.nix` | VxScan services |
+| `flash.sh` | Writes a built image to a machine's internal disk (e.g. from the VxDev stick or another live USB) |
 | `sign-image.sh` | `sign`: Secure Boot–signs a built image's UKI with a key held outside Nix; `verify`: checks a signed image is the reproducible one plus that signature |
-| `boot-test.sh` / `.py` | Boots an image in QEMU with OVMF + swtpm and checks verity/LUKS/app/Playwright over serial (`CORRUPT=` flips bytes first, `QEMU_CPU=` picks the CPU model, `SB_KEYS=` enforces Secure Boot with only those keys enrolled, `EXPECT_REJECT=` expects the firmware to refuse the image) |
+| `boot-test.sh` / `.py` | Boots an image in QEMU with OVMF + swtpm and checks verity/LUKS/app/Playwright over serial (`CORRUPT=` flips bytes first, `QEMU_CPU=` picks the CPU model, `DISK_IF=nvme` attaches the disk as NVMe, `DISK_GROW=` sets the free space for `/var`, `SB_KEYS=` enforces Secure Boot with only those keys enrolled, `EXPECT_REJECT=` expects the firmware to refuse the image) |
 | `online-export.sh` / `offline-build.sh` | Online phase writes a signed `file://` binary cache ("the USB"); offline phase imports it and builds with no network |
 
 Version bumps:
@@ -115,10 +116,22 @@ Also needed: vxsuite's `compute-system-hash` (the vendor menu's system hash, and
 - **nixpkgs lags pnpm 12** (12.9.0 vs 12.16.1). Built from source; needs `zstd`, `pnpm_config_store_dir`, and `node-gyp`.
 - **Debian-shaped assumptions in npm packages:** prebuilt ELF binaries need `autoPatchelf`; musl variants must be ignored; `pcsclite` expects `winscard.h` without `PCSC/`; repo scripts use `#!/usr/bin/env`; the backend shells out to `sudo` and `/vx/code/app-scripts`.
 - **Native addons build from source** instead of `prebuild-install` downloads from GitHub: better for trust, but a behavior change to validate.
-- **CPU baseline:** oxc's prebuilt `.node` (used by `@votingworks/tsx-hook`) dies with SIGILL on QEMU's `qemu64`; fine with `-cpu host` and real hardware.
+- **CPU baseline:** oxc's prebuilt `.node` (used by `@votingworks/tsx-hook`) dies with SIGILL on QEMU's `qemu64`; fine with `-cpu host` and physical hardware (QEMU NVMe only so far).
 - **perlless profile:** CUPS pulls perl in, so the profile's check is relaxed.
-- **Boot disk:** systemd-repart can't infer the disk with a tmpfs root; the spike hardcodes `/dev/vda`.
+- **Boot disk:** systemd-repart can't infer the disk with a tmpfs root. udev already marks the disk holding the ESP the UKI was booted from (`ID_PART_GPT_AUTO_ROOT_DISK`, from `LoaderDevicePartUUID`), so an initrd rule links it as `/dev/vx-boot-disk`.
 - **Full from-source bootstrap** is possible but heavy (2,722 derivations, ~10.5 GiB of sources). Trusting cache.nixos.org binaries is the analog of trusting Debian's `.deb`s.
+
+## Real hardware (QA)
+
+A QA image is written straight onto a machine's internal disk (`sudo ./flash.sh result-qa/vxscan_0.0.1.raw /dev/nvme0n1`, from any live Linux) and boots with Secure Boot off, since it's unsigned. Booting from a USB stick isn't supported. Lessons from the VxDev image (`dev-image/` on `spike/vxdev-image`) applied here:
+
+- **Boot disk:** `/var` is created on whichever disk the firmware booted from (above), instead of `/dev/vda`.
+- **Hardware:** redistributable firmware, Intel and AMD microcode, and initrd drivers for NVMe, SATA, USB storage and SD/eMMC. Firmware adds ~0.8 GB to the image (3.56 GB raw).
+- **TPM binding:** on HP laptops with VotingWorks' custom Secure Boot keys, turning Secure Boot off changes PCR 7, and the internal VotingWorks install dropped to emergency mode because it couldn't unlock its data. QA images bind `/var` to the TPM with no PCRs (`TPM2PCRs=`) so they survive Secure Boot being toggled. Production images keep the PCR 7 binding.
+- **USB:** USBGuard allows every device, like the Debian build's initial rules (the spike only allowed hubs and HID, which would block the scanner, card reader and USB drives). Debian keeps its rules on `/var` for `set-usb-port-status.sh`; here they're read-only.
+- **QA access:** boot messages go to the screen as well as serial (`console=tty0` last), and QA images get wired DHCP and SSH as root (`insecure`).
+
+Tested in QEMU with the disk on NVMe, OVMF and swtpm: boot 1 adds `nvme0n1p4` (var, LUKS2) to fill the disk, boot 2 unlocks it from the TPM with the data intact; the backend, frontend and kiosk run and Playwright renders a PDF. Not yet tried on physical hardware.
 
 ## TPM2 TOTP and XLibre
 

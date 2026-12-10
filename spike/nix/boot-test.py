@@ -18,7 +18,7 @@ os.makedirs(work, exist_ok=True)
 disk = os.path.join(work, "disk.raw")
 shutil.copy(image, disk)
 os.chmod(disk, 0o644)
-subprocess.run(["truncate", "-s", "+2G", disk], check=True)
+subprocess.run(["truncate", "-s", os.environ.get("DISK_GROW", "+2G"), disk], check=True)
 if os.environ.get("CORRUPT"):
     # "start:end:step": flip one byte every step bytes in [start, end)
     start, end, step = map(int, os.environ["CORRUPT"].split(":"))
@@ -52,6 +52,8 @@ SB_CHECKS = [
 ]
 
 CHECKS = [
+    "lsblk -o NAME,SIZE,PARTLABEL,FSTYPE; journalctl -b --no-pager -o cat -u systemd-repart | tail -3",
+    "ls /run/current-system/firmware | head -3; systemctl is-active sshd usbguard",
     "findmnt -no SOURCE,FSTYPE,OPTIONS /",
     "findmnt -no SOURCE,FSTYPE,OPTIONS /nix/store",
     "dmsetup status usr",
@@ -125,12 +127,16 @@ def boot(n):
         if swtpm.poll() is not None:
             raise RuntimeError("swtpm exited")
         time.sleep(0.1)
+    if os.environ.get("DISK_IF") == "nvme":
+        disk_args = ["-drive", f"file={disk},format=raw,if=none,id=d0", "-device", "nvme,drive=d0,serial=vxnvme"]
+    else:
+        disk_args = ["-drive", f"file={disk},format=raw,if=virtio"]
     qemu = subprocess.Popen([
         "qemu-system-x86_64", "-enable-kvm", "-machine", "q35,smm=on" if secure_boot else "q35", "-cpu", os.environ.get("QEMU_CPU", "qemu64"), "-m", "4096", "-smp", "2",
         *(["-global", "driver=cfi.pflash01,property=secure,value=on"] if secure_boot else []),
         "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf}",
         "-drive", f"if=pflash,format=raw,unit=1,file={vars_}",
-        "-drive", f"file={disk},format=raw,if=virtio",
+        *disk_args,
         "-chardev", f"socket,id=chrtpm,path={tpm_sock}",
         "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-tis,tpmdev=tpm0",
         "-nic", "none", "-display", "none", "-vga", "std",

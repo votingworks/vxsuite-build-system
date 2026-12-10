@@ -33,7 +33,7 @@ in
         "scan"
       ];
     };
-    qa = lib.mkEnableOption "QA access (root password, serial console login)";
+    qa = lib.mkEnableOption "QA access (root password, console and SSH login, DHCP)";
     modelName = lib.mkOption { type = lib.types.str; };
     codeVersion = lib.mkOption { type = lib.types.str; };
     codeTag = lib.mkOption {
@@ -72,9 +72,15 @@ in
     # Production images have no interactive logins at all.
     users.allowNoPasswordLogin = !cfg.qa;
     environment.systemPackages = lib.optionals cfg.qa [ pkgs.curl ];
+    networking.useDHCP = cfg.qa;
+    services.openssh = lib.mkIf cfg.qa {
+      enable = true;
+      settings.PermitRootLogin = "yes";
+    };
 
     boot.loader.grub.enable = false;
-    boot.kernelParams = [ "panic=3" ] ++ lib.optional cfg.qa "console=ttyS0";
+    # The last console= gets /dev/console, so QA boot messages show on screen as well as serial.
+    boot.kernelParams = [ "panic=3" ] ++ lib.optionals cfg.qa [ "console=ttyS0,115200" "console=tty0" ];
     boot.initrd.availableKernelModules = [
       "virtio_pci"
       "virtio_blk"
@@ -84,7 +90,13 @@ in
       "nvme"
       "xhci_pci"
       "usb_storage"
+      "uas"
+      "sdhci_pci"
+      "mmc_block"
     ];
+    hardware.enableRedistributableFirmware = true;
+    hardware.cpu.intel.updateMicrocode = true;
+    hardware.cpu.amd.updateMicrocode = true;
 
     fileSystems."/" = {
       fsType = "tmpfs";
@@ -94,8 +106,15 @@ in
     # Persistent, encrypted state, created on first boot.
     boot.initrd.systemd.repart = {
       enable = true;
-      # A real image would resolve the boot disk (e.g. the parent of the store partition).
-      device = "/dev/vda";
+      device = "/dev/vx-boot-disk";
+    };
+    # udev marks the disk holding the ESP the firmware booted the UKI from.
+    boot.initrd.services.udev.rules = ''
+      SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ENV{ID_PART_GPT_AUTO_ROOT_DISK}=="1", SYMLINK+="vx-boot-disk"
+    '';
+    boot.initrd.systemd.services.systemd-repart = {
+      requires = [ "dev-vx\\x2dboot\\x2ddisk.device" ];
+      after = [ "dev-vx\\x2dboot\\x2ddisk.device" ];
     };
     systemd.repart.partitions."30-var" = {
       Type = "var";
@@ -103,7 +122,9 @@ in
       Format = "ext4";
       Encrypt = "tpm2";
       SizeMinBytes = "512M";
-    };
+    }
+    # QA machines get Secure Boot turned on and off; a PCR 7 binding would lock /var after that.
+    // lib.optionalAttrs cfg.qa { TPM2PCRs = ""; };
     boot.initrd.luks.devices.var = {
       device = "/dev/disk/by-partlabel/var";
       crypttabExtraOpts = [ "tpm2-device=auto" ];
@@ -175,14 +196,12 @@ in
       });
     '';
     services.printing.enable = true;
+    # Like the Debian build's initial rules: allow everything (scanner, card reader, USB drives).
     services.usbguard = {
       enable = true;
-      rules = ''
-        allow with-interface equals { 09:*:* }
-        allow with-interface equals { 03:*:* }
-      '';
+      rules = "allow";
+      implicitPolicyTarget = "allow";
     };
     networking.firewall.enable = true;
-    networking.useDHCP = false;
   };
 }
