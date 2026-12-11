@@ -538,7 +538,7 @@ d-i debian-installer/exit/poweroff boolean true
 # packages and run commands in the target system.
 d-i preseed/late_command string \
 {% if build_proxy is defined %}
-	printf 'http_proxy={{ build_proxy }}\nhttps_proxy={{ build_proxy }}\nHTTP_PROXY={{ build_proxy }}\nHTTPS_PROXY={{ build_proxy }}\nno_proxy=localhost,127.0.0.1\nELECTRON_GET_USE_PROXY=1\nGLOBAL_AGENT_HTTP_PROXY={{ build_proxy }}\nGLOBAL_AGENT_HTTPS_PROXY={{ build_proxy }}\n' >> /target/etc/environment; \
+	printf '# BEGIN build_proxy\nhttp_proxy={{ build_proxy }}\nhttps_proxy={{ build_proxy }}\nHTTP_PROXY={{ build_proxy }}\nHTTPS_PROXY={{ build_proxy }}\nno_proxy=localhost,127.0.0.1\nELECTRON_GET_USE_PROXY=1\nGLOBAL_AGENT_HTTP_PROXY={{ build_proxy }}\nGLOBAL_AGENT_HTTPS_PROXY={{ build_proxy }}\n# END build_proxy\n' >> /target/etc/environment; \
 	export http_proxy={{ build_proxy }} https_proxy={{ build_proxy }}; \
 	echo 'Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy ELECTRON_GET_USE_PROXY GLOBAL_AGENT_HTTP_PROXY GLOBAL_AGENT_HTTPS_PROXY"' > /target/etc/sudoers.d/50-proxy; chmod 0440 /target/etc/sudoers.d/50-proxy; \
 {% endif %}
