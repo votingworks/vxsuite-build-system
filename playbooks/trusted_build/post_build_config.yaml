@@ -158,5 +158,16 @@
       ansible.builtin.systemd_service:
         daemon_reload: true
 
+    - name: Remove build proxy settings from /etc/environment
+      ansible.builtin.blockinfile:
+        path: /etc/environment
+        marker: "# {mark} build_proxy"
+        state: absent
+
+    - name: Remove the build proxy sudo rule
+      ansible.builtin.file:
+        path: /etc/sudoers.d/50-proxy
+        state: absent
+
     - name: Release cached VM disk space to minimize VM size
       ansible.builtin.command: "/sbin/fstrim -av"
