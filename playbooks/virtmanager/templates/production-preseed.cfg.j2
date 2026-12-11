@@ -100,13 +100,13 @@ d-i mirror/protocol string http
 d-i mirror/country string manual
 d-i mirror/http/hostname string http://votingworks-apt-snapshots.s3.us-west-2.amazonaws.com
 d-i mirror/http/directory string /{{ apt_snapshot_date }}/{{ apt_snapshot_date }}
-d-i mirror/http/proxy string
+d-i mirror/http/proxy string{{ ' ' ~ build_proxy if build_proxy is defined }}
 {% else %}
 #d-i mirror/protocol string ftp
 d-i mirror/country string manual
 d-i mirror/http/hostname string http.us.debian.org
 d-i mirror/http/directory string /debian
-d-i mirror/http/proxy string
+d-i mirror/http/proxy string{{ ' ' ~ build_proxy if build_proxy is defined }}
 {% endif %}
 
 # Suite to install.
@@ -537,6 +537,11 @@ d-i debian-installer/exit/poweroff boolean true
 # directly, or use the apt-install and in-target commands to easily install
 # packages and run commands in the target system.
 d-i preseed/late_command string \
+{% if build_proxy is defined %}
+	printf 'http_proxy={{ build_proxy }}\nhttps_proxy={{ build_proxy }}\nHTTP_PROXY={{ build_proxy }}\nHTTPS_PROXY={{ build_proxy }}\nno_proxy=localhost,127.0.0.1\nELECTRON_GET_USE_PROXY=1\nGLOBAL_AGENT_HTTP_PROXY={{ build_proxy }}\nGLOBAL_AGENT_HTTPS_PROXY={{ build_proxy }}\n' >> /target/etc/environment; \
+	export http_proxy={{ build_proxy }} https_proxy={{ build_proxy }}; \
+	echo 'Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy ELECTRON_GET_USE_PROXY GLOBAL_AGENT_HTTP_PROXY GLOBAL_AGENT_HTTPS_PROXY"' > /target/etc/sudoers.d/50-proxy; chmod 0440 /target/etc/sudoers.d/50-proxy; \
+{% endif %}
 {% if apt_snapshot_date is defined and release_name is defined %}
 	wget -O "/target/etc/apt/trusted.gpg.d/votingworks-apt-{{ apt_snapshot_date }}.asc" "https://votingworks-apt-snapshots.s3.us-west-2.amazonaws.com/{{ apt_snapshot_date }}/votingworks-apt-{{ apt_snapshot_date }}.pub"; \
 	echo "deb [check-valid-until=no signed-by=/etc/apt/trusted.gpg.d/votingworks-apt-{{ apt_snapshot_date }}.asc] http://votingworks-apt-snapshots.s3.us-west-2.amazonaws.com/{{ apt_snapshot_date }}/{{ apt_snapshot_date }}/ {{ release_name }} main" > /target/etc/apt/sources.list; \
