@@ -13,7 +13,7 @@ packer {
 
 variable "version" {
   type = string
-  default = "4.10.1"
+  default = "4.10.2"
 }
 
 source "docker" "debian12" {
