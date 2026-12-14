@@ -1,4 +1,4 @@
-node_version: "24.22.3"
+node_version: "24.24.0"
 npm_packages:
   yarn:
     version: "1.22.22"
