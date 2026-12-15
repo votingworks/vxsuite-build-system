@@ -92,6 +92,7 @@ The `vx` user (password `vx`, passwordless sudo) logs in automatically. The repo
 
   Press **Ctrl+Alt+K** to close kiosk-browser, and **Open app** to bring it back. Output, including kiosk-browser's, streams into the launcher window. **Stop** closes kiosk-browser and the dev servers.
   - **Mock hardware** sets vxsuite's `REACT_APP_VX_USE_MOCK_*` flags, so you can use the app's dev dock without readers, scanners or printers. The checkbox mocks everything or nothing, and **Choose…** picks individual components (e.g. a real printer with mock cards). It's all on by default in a VM and all off on bare metal; the launcher remembers your choice.
+  - The **Version** card shows the commit the entered ref points to, and **Current checkout** shows how far the branch is behind `origin`. Both update after **Fetch**; the checkout itself only moves when you build & launch.
   - The same flow works from a terminal: `vxdev-run v4.1.1 scan`, with any `REACT_APP_VX_*` flags set in the environment. Then run `KIOSK_BROWSER_URL=http://localhost:3000 kiosk-browser`.
 - **Per-ref toolchains** (`vx-toolchain`):
   - Node comes from `.nvmrc` (nodejs.org tarball, verified against `SHASUMS256.txt`).

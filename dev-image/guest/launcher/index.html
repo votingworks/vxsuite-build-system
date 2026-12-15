@@ -137,6 +137,8 @@
   .link:hover:not(:disabled) { background: none; }
   .mock-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 6px 0 0 26px; }
   .mock-list label.check { font-size: 13.5px; }
+  .resolved { font-size: 13px; color: var(--muted); margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .resolved code { color: var(--text); }
   .banner { padding: 10px 14px; border-radius: 8px; font-size: 14px; display: none; }
   .banner.show { display: block; }
   .banner.err { background: var(--red-bg); color: var(--red); }
@@ -162,6 +164,7 @@
         <button id="fetch" title="git fetch origin">Fetch</button>
       </div>
       <datalist id="ref-list"></datalist>
+      <div class="resolved" id="resolved"></div>
       <div class="chips" id="chips"></div>
       <div class="hint">Any branch, tag or commit from <code>origin</code>, or a pull request as <code>pr/123</code>.</div>
     </section>
@@ -215,7 +218,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const STEP_LABELS = { checkout: 'Checkout', toolchain: 'Toolchain', install: 'Install', build: 'Build', start: 'Start', ready: 'Running' };
-let state = null, selectedApp = null, logSeq = 0, refsLoaded = false;
+let state = null, selectedApp = null, logSeq = 0, refsLoaded = false, lastHead = null;
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
@@ -234,8 +237,37 @@ function renderCurrent(repo) {
   $('current').innerHTML = `
     <dt>Ref</dt><dd>${where} ${repo.dirty ? '<span class="pill warn">uncommitted changes</span>' : '<span class="pill ok">clean</span>'}</dd>
     <dt>Commit</dt><dd><code>${esc(repo.sha)}</code> ${esc(repo.subject)}</dd>
+    ${upstreamRow(repo.upstream)}
     <dt>Date</dt><dd>${esc(repo.date)}</dd>
     <dt>Toolchain</dt><dd>Node ${esc(repo.node)} · ${esc(repo.packageManager)}</dd>`;
+}
+
+function upstreamRow(u) {
+  if (!u) return '';
+  const parts = [];
+  if (u.behind) parts.push(`<span class="pill warn">${u.behind} behind</span>`);
+  if (u.ahead) parts.push(`<span class="pill">${u.ahead} ahead</span>`);
+  if (!parts.length) parts.push('<span class="pill ok">up to date</span>');
+  return `<dt>Origin</dt><dd>${parts.join(' ')} <code>${esc(u.ref)}</code></dd>`;
+}
+
+let resolveSeq = 0, resolveTimer = null;
+function scheduleResolve() { clearTimeout(resolveTimer); resolveTimer = setTimeout(resolveRef, 250); }
+async function resolveRef() {
+  const ref = $('ref').value.trim(), seq = ++resolveSeq;
+  if (!ref) { $('resolved').innerHTML = ''; return; }
+  let r;
+  try { r = await api(`/api/resolve?ref=${encodeURIComponent(ref)}`); } catch (e) { return; }
+  if (seq !== resolveSeq) return;
+  let html;
+  if (r.kind === 'pr') html = 'Pull request head is fetched at launch';
+  else if (r.kind === 'unknown') html = 'Not found locally; Fetch, or it will be fetched at launch';
+  else {
+    const rel = r.isHead ? 'current checkout' : [r.ahead && `${r.ahead} ahead`, r.behind && `${r.behind} behind`].filter(Boolean).join(', ');
+    html = `→ <code>${esc(r.sha)}</code> ${esc(r.subject)} · ${esc(r.date)}${rel ? ` · <em>${esc(rel)}</em>` : ''}`;
+  }
+  $('resolved').innerHTML = html;
+  $('resolved').title = $('resolved').textContent;
 }
 
 function renderApps(repo) {
@@ -297,7 +329,7 @@ async function loadRefs() {
       ...tags.map((t) => `<option value="${esc(t.name)}">tag · ${esc(t.when)}</option>`)].join('');
     const chips = [{ name: 'main', kind: 'branch' }, ...tags.filter((t) => !/-(rc|alpha|beta)/.test(t.name)).slice(0, 4).map((t) => ({ ...t, kind: t.when }))];
     $('chips').innerHTML = chips.map((c) => `<span class="chip" data-ref="${esc(c.name)}">${esc(c.name)}<small>${esc(c.kind)}</small></span>`).join('');
-    for (const c of $('chips').querySelectorAll('.chip')) c.onclick = () => { $('ref').value = c.dataset.ref; updateLaunchLabel(); };
+    for (const c of $('chips').querySelectorAll('.chip')) c.onclick = () => { $('ref').value = c.dataset.ref; updateLaunchLabel(); resolveRef(); };
     refsLoaded = true;
   } catch (e) { /* repo may not exist yet */ }
 }
@@ -353,7 +385,9 @@ async function poll() {
     renderMocks();
     const r = state.release;
     $('meta').innerHTML = r.VXDEV_DEBIAN ? `Debian ${esc(r.VXDEV_DEBIAN)} · built ${esc((r.VXDEV_BUILT || '').slice(0, 10))}` : '';
-    if (!$('ref').value && state.repo.exists) $('ref').value = state.job.ref || state.repo.branch || state.repo.describe;
+    if (!$('ref').value && state.repo.exists) { $('ref').value = state.job.ref || state.repo.branch || state.repo.describe; resolveRef(); }
+    else if (state.repo.sha !== lastHead) resolveRef();
+    lastHead = state.repo.sha;
     if (!refsLoaded) loadRefs();
     updateLaunchLabel();
     const log = await api(`/api/log?since=${logSeq}`);
@@ -399,11 +433,11 @@ $('open-terminal').onclick = () => api('/api/open', { target: 'terminal' });
 $('open-files').onclick = () => api('/api/open', { target: 'files' });
 $('fetch').onclick = async () => {
   $('fetch').disabled = true; $('fetch').textContent = 'Fetching…'; showError('');
-  try { await api('/api/fetch', {}); refsLoaded = false; await loadRefs(); }
+  try { await api('/api/fetch', {}); refsLoaded = false; await loadRefs(); resolveRef(); poll(); }
   catch (e) { showError('git fetch failed: ' + e.message); }
   $('fetch').disabled = false; $('fetch').textContent = 'Fetch';
 };
-$('ref').addEventListener('input', updateLaunchLabel);
+$('ref').addEventListener('input', () => { updateLaunchLabel(); scheduleResolve(); });
 $('mocks').onchange = () => {
   mockSel = new Set($('mocks').checked ? Object.keys(state.mocks) : []);
   saveMocks(); renderMocks();

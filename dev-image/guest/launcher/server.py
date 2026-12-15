@@ -241,10 +241,45 @@ def repo_state():
         "subject": git("log", "-1", "--format=%s"),
         "date": git("log", "-1", "--format=%cr"),
         "dirty": bool(git("status", "--porcelain")),
+        "upstream": upstream(),
         "apps": apps,
         "node": nvmrc.read_text().strip() if nvmrc.exists() else "",
         "packageManager": pm,
     }
+
+
+def upstream():
+    """Returns how the current branch compares with its origin counterpart, as of the last fetch."""
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    if not branch or not git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
+        return None
+    counts = git("rev-list", "--left-right", "--count", f"HEAD...origin/{branch}").split()
+    if len(counts) != 2:
+        return None
+    return {"ref": f"origin/{branch}", "ahead": int(counts[0]), "behind": int(counts[1])}
+
+
+def resolve(ref):
+    """Returns the commit `vxdev-checkout` would check out for a ref, as of the last fetch."""
+    if re.fullmatch(r"(pr/|#)\d+", ref):
+        return {"kind": "pr"}
+    if git("rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ref}"):
+        kind, rev = "branch", f"refs/remotes/origin/{ref}"
+    elif git("rev-parse", "--verify", "--quiet", f"refs/tags/{ref}"):
+        kind, rev = "tag", f"refs/tags/{ref}^{{commit}}"
+    elif git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
+        kind, rev = "commit", f"{ref}^{{commit}}"
+    else:
+        return {"kind": "unknown"}
+    sha, subject, date = (git("log", "-1", "--format=%h%x09%s%x09%cr", rev, "--").split("\t") + ["", ""])[:3]
+    head = git("rev-parse", "HEAD")
+    full = git("rev-parse", rev)
+    info = {"kind": kind, "sha": sha, "subject": subject, "date": date, "isHead": full == head}
+    if not info["isHead"]:
+        counts = git("rev-list", "--left-right", "--count", f"HEAD...{full}").split()
+        if len(counts) == 2:
+            info["ahead"], info["behind"] = int(counts[1]), int(counts[0])
+    return info
 
 
 def refs():
@@ -313,6 +348,11 @@ class Handler(BaseHTTPRequestHandler):
                                    "steps": STEPS, "mocks": MOCKS})
         if u.path == "/api/refs":
             return self.send(200, refs())
+        if u.path == "/api/resolve":
+            ref = parse_qs(u.query).get("ref", [""])[0].strip()
+            if not ref or not re.fullmatch(r"[\w./#@^~+-]+", ref) or ref.startswith("-"):
+                return self.send(200, {"kind": "unknown"})
+            return self.send(200, resolve(ref))
         if u.path == "/api/log":
             since = int(parse_qs(u.query).get("since", ["0"])[0])
             with JOB.lock:
