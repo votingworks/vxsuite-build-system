@@ -14,4 +14,4 @@ if ! curl -sf -o /dev/null "$url/api/ping"; then
 fi
 [[ ${1:-} == --server-only ]] && exit 0
 exec chromium --app="$url/" --class=VxDevLauncher --user-data-dir="$HOME/.config/vxdev-launcher-chromium" \
-  --window-size=1240,900 --no-first-run --no-default-browser-check --password-store=basic
+  --start-maximized --window-size=1240,900 --no-first-run --no-default-browser-check --password-store=basic

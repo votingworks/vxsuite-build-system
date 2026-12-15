@@ -47,6 +47,8 @@
   }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   .col { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+  .col:first-child { overflow-y: auto; }
+  @media (max-width: 900px) { .col:first-child { overflow: visible; } }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--purple); margin: 0 0 10px; }
   h2 .n {
