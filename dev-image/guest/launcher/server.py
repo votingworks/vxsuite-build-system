@@ -40,8 +40,17 @@ STEPS = ["checkout", "toolchain", "install", "build", "start", "ready"]
 # Web apps open in a normal browser window; the rest run in kiosk-browser as on hardware.
 BROWSER_APPS = {"hub", "design"}
 DESKPRO_DRIVER = Path("/opt/inotec/scamaxusb3/lib/libinoapi.so")
-MOCKS = ["CARDS", "USB_DRIVE", "PRINTER", "PDI_SCANNER", "CENTRAL_SCANNER", "PAPER_HANDLER",
-         "BARCODE_READER", "ACCESSIBLE_CONTROLLER", "XKEYS"]
+MOCKS = {
+    "CARDS": "Smart cards",
+    "USB_DRIVE": "USB drive",
+    "PRINTER": "Printer",
+    "PDI_SCANNER": "Precinct scanner (PDI)",
+    "CENTRAL_SCANNER": "Central scanner",
+    "PAPER_HANDLER": "Paper handler",
+    "BARCODE_READER": "Barcode reader",
+    "ACCESSIBLE_CONTROLLER": "Accessible controller",
+    "XKEYS": "X-keys",
+}
 
 
 def git(*args):
@@ -124,7 +133,7 @@ class Job:
                    VXDEV_STASH="1" if stash else "0", VXSUITE_DIR=str(REPO),
                    PATH=f"{BIN}:{os.environ.get('PATH', '')}")
         deskpro = deskpro and app == "central-scan"
-        mocked = [m for m in MOCKS if not (deskpro and m == "CENTRAL_SCANNER")] if mocks else []
+        mocked = [m for m in MOCKS if m in mocks and not (deskpro and m == "CENTRAL_SCANNER")]
         env.update({f"REACT_APP_VX_USE_MOCK_{m}": "TRUE" for m in mocked})
         if mocked:
             self.log("# mock hardware: " + ", ".join(m.lower() for m in mocked))
@@ -301,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             return self.send(200, {"repo": repo_state(), "job": JOB.to_json(), "release": release(), "virtualized": VIRTUALIZED,
                                    "deskproDriver": DESKPRO_DRIVER.exists(),
-                                   "steps": STEPS})
+                                   "steps": STEPS, "mocks": MOCKS})
         if u.path == "/api/refs":
             return self.send(200, refs())
         if u.path == "/api/log":
@@ -325,7 +334,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "Enter a branch, tag, commit or pr/N."})
             if not re.fullmatch(r"[a-z][a-z0-9-]*", app):
                 return self.send(400, {"error": "Pick an app."})
-            JOB.start(ref, app, bool(body.get("stash")), bool(body.get("open", True)), bool(body.get("mocks", True)),
+            mocks = body.get("mocks", True)
+            if isinstance(mocks, bool):
+                mocks = list(MOCKS) if mocks else []
+            elif not (isinstance(mocks, list) and all(m in MOCKS for m in mocks)):
+                return self.send(400, {"error": "Unknown mock hardware."})
+            JOB.start(ref, app, bool(body.get("stash")), bool(body.get("open", True)), set(mocks),
                       bool(body.get("deskpro")))
             return self.send(200, JOB.to_json())
         if u.path == "/api/stop":

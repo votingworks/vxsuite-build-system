@@ -131,6 +131,12 @@
   .kiosk-hint { color: var(--muted); font-size: 13px; margin: -4px 0 12px; }
   kbd { font: 12px ui-monospace, monospace; border: 1px solid #cfc8dc; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #f7f5fb; }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+  .mock-head { display: flex; align-items: center; gap: 8px; }
+  .mock-head .summary { font-size: 13px; color: var(--muted); }
+  .link { border: none; background: none; padding: 0 2px; font-size: 13px; font-weight: 600; color: var(--purple); text-decoration: underline; }
+  .link:hover:not(:disabled) { background: none; }
+  .mock-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin: 6px 0 0 26px; }
+  .mock-list label.check { font-size: 13.5px; }
   .banner { padding: 10px 14px; border-radius: 8px; font-size: 14px; display: none; }
   .banner.show { display: block; }
   .banner.err { background: var(--red-bg); color: var(--red); }
@@ -164,7 +170,12 @@
       <div class="apps" id="apps"></div>
     </section>
     <section class="card">
-      <label class="check"><input type="checkbox" id="mocks" checked> Mock hardware (smart cards, USB drive, printer, scanners)</label>
+      <div class="mock-head">
+        <label class="check"><input type="checkbox" id="mocks"> Mock hardware</label>
+        <span class="summary" id="mock-summary"></span>
+        <button class="link" id="mock-toggle" aria-expanded="false">Choose…</button>
+      </div>
+      <div class="mock-list" id="mock-list" hidden></div>
       <div id="deskpro-row" hidden>
         <div style="height:6px"></div>
         <label class="check"><input type="checkbox" id="deskpro"> Use a real DeskPro scanner (not the mock scanner)</label>
@@ -239,7 +250,7 @@ function renderApps(repo) {
       <strong>${esc(a.name)}</strong><span>${esc(a.description)}</span>
     </button>`).join('');
   for (const b of $('apps').querySelectorAll('.app')) {
-    b.onclick = () => { selectedApp = b.dataset.app; localStorage.setItem('vxdev.app', selectedApp); renderApps(state.repo); renderDeskPro(); updateLaunchLabel(); };
+    b.onclick = () => { selectedApp = b.dataset.app; localStorage.setItem('vxdev.app', selectedApp); renderApps(state.repo); renderDeskPro(); renderMocks(); updateLaunchLabel(); };
   }
 }
 
@@ -291,12 +302,42 @@ async function loadRefs() {
   } catch (e) { /* repo may not exist yet */ }
 }
 
+let mockSel = null;
+function saveMocks() { try { localStorage.setItem('vxdev.mocks', JSON.stringify([...mockSel])); } catch (e) {} }
+function renderMocks() {
+  const all = Object.keys(state.mocks);
+  if (mockSel === null) {
+    let saved = null;
+    try { saved = localStorage.getItem('vxdev.mocks'); } catch (e) {}
+    if (saved === 'true' || saved === 'false') saved = saved === 'true' ? all : [];
+    else { try { saved = JSON.parse(saved); } catch (e) { saved = null; } }
+    mockSel = new Set(Array.isArray(saved) ? saved.filter((m) => all.includes(m)) : state.virtualized ? all : []);
+  }
+  const deskpro = selectedApp === 'central-scan' && $('deskpro').checked;
+  const effective = all.filter((m) => mockSel.has(m) && !(deskpro && m === 'CENTRAL_SCANNER'));
+  const avail = all.filter((m) => !(deskpro && m === 'CENTRAL_SCANNER'));
+  $('mocks').checked = effective.length > 0 && effective.length === avail.length;
+  $('mocks').indeterminate = effective.length > 0 && effective.length < avail.length;
+  $('mock-summary').textContent = effective.length === 0 ? '(none)'
+    : effective.length === avail.length ? '(all)' : `(${effective.map((m) => state.mocks[m]).join(', ')})`;
+  const key = all.join() + '|' + [...mockSel].join() + '|' + deskpro;
+  if ($('mock-list').dataset.key === key) return;
+  $('mock-list').dataset.key = key;
+  $('mock-list').innerHTML = all.map((m) => {
+    const off = deskpro && m === 'CENTRAL_SCANNER';
+    return `<label class="check"${off ? ' title="Using a real DeskPro scanner"' : ''}><input type="checkbox" data-mock="${esc(m)}"${mockSel.has(m) && !off ? ' checked' : ''}${off ? ' disabled' : ''}> ${esc(state.mocks[m])}</label>`;
+  }).join('');
+  for (const b of $('mock-list').querySelectorAll('input')) {
+    b.onchange = () => { b.checked ? mockSel.add(b.dataset.mock) : mockSel.delete(b.dataset.mock); saveMocks(); renderMocks(); };
+  }
+}
+
 function renderDeskPro() {
   const show = selectedApp === 'central-scan';
   $('deskpro-row').hidden = !show;
   if (show && state) {
     $('deskpro-note').textContent = state.deskproDriver
-      ? 'Sets REACT_APP_VX_USE_DESKPRO_CENTRAL_SCANNER. Other hardware follows the mock setting above.'
+      ? 'Sets REACT_APP_VX_USE_DESKPRO_CENTRAL_SCANNER. Other hardware follows the mock settings above.'
       : 'The DeskPro driver isn\u2019t installed: run sudo vxdev-install-deskpro-driver install_scamaxusb3.tar.gz';
   }
 }
@@ -309,7 +350,7 @@ async function poll() {
     renderSteps(state.job, state.steps);
     renderStatus(state.job);
     renderDeskPro();
-    if (mocksPref === null) { $('mocks').checked = !!state.virtualized; mocksPref = ''; }
+    renderMocks();
     const r = state.release;
     $('meta').innerHTML = r.VXDEV_DEBIAN ? `Debian ${esc(r.VXDEV_DEBIAN)} · built ${esc((r.VXDEV_BUILT || '').slice(0, 10))}` : '';
     if (!$('ref').value && state.repo.exists) $('ref').value = state.job.ref || state.repo.branch || state.repo.describe;
@@ -347,7 +388,7 @@ $('launch').onclick = async () => {
   if (!selectedApp) return showError('Pick an app.');
   $('launch').disabled = true;
   $('log').textContent = ''; logSeq = 0;
-  try { await api('/api/launch', { ref, app: selectedApp, stash: $('stash').checked, mocks: $('mocks').checked, deskpro: selectedApp === 'central-scan' && $('deskpro').checked }); }
+  try { await api('/api/launch', { ref, app: selectedApp, stash: $('stash').checked, mocks: [...mockSel], deskpro: selectedApp === 'central-scan' && $('deskpro').checked }); }
   catch (e) { showError(e.message); }
   poll();
 };
@@ -363,12 +404,18 @@ $('fetch').onclick = async () => {
   $('fetch').disabled = false; $('fetch').textContent = 'Fetch';
 };
 $('ref').addEventListener('input', updateLaunchLabel);
-let mocksPref = null;
-try { mocksPref = localStorage.getItem('vxdev.mocks'); } catch (e) {}
-if (mocksPref !== null) $('mocks').checked = mocksPref !== 'false';
-$('mocks').onchange = () => { try { localStorage.setItem('vxdev.mocks', $('mocks').checked); } catch (e) {} };
+$('mocks').onchange = () => {
+  mockSel = new Set($('mocks').checked ? Object.keys(state.mocks) : []);
+  saveMocks(); renderMocks();
+};
+$('mock-toggle').onclick = () => {
+  const open = $('mock-list').hidden;
+  $('mock-list').hidden = !open;
+  $('mock-toggle').setAttribute('aria-expanded', open);
+  $('mock-toggle').textContent = open ? 'Hide' : 'Choose…';
+};
 try { $('deskpro').checked = localStorage.getItem('vxdev.deskpro') === 'true'; } catch (e) {}
-$('deskpro').onchange = () => { try { localStorage.setItem('vxdev.deskpro', $('deskpro').checked); } catch (e) {} };
+$('deskpro').onchange = () => { try { localStorage.setItem('vxdev.deskpro', $('deskpro').checked); } catch (e) {} if (state) renderMocks(); };
 $('ref').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('launch').click(); });
 poll();
 setInterval(poll, 1500);
