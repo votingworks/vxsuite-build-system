@@ -4,6 +4,7 @@ upgrade_kernel: true
 
 kernel_and_firmware_packages:
   - firmware-amd-graphics
+  - firmware-intel-graphics
   - firmware-iwlwifi
   - firmware-linux
   - firmware-linux-free

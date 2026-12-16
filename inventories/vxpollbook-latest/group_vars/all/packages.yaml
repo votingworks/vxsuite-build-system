@@ -18,6 +18,7 @@ xlibre_packages:
 kernel_and_firmware_packages:
   - firmware-ath9k-htc
   - firmware-amd-graphics
+  - firmware-intel-graphics
   - firmware-iwlwifi
   - firmware-linux
   - firmware-linux-free
