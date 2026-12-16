@@ -169,5 +169,11 @@
         path: /etc/sudoers.d/50-proxy
         state: absent
 
+    - name: Remove the build proxy from apt
+      ansible.builtin.lineinfile:
+        path: /etc/apt/apt.conf
+        regexp: '^Acquire::https?::Proxy'
+        state: absent
+
     - name: Release cached VM disk space to minimize VM size
       ansible.builtin.command: "/sbin/fstrim -av"
