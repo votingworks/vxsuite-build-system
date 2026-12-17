@@ -16,14 +16,15 @@ local_user=`logname`
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 
+if [[ "$debian_major_version" != "12" ]]; then
+  echo "Error: unsupported Debian version: ${debian_major_version}"
+  exit 1
+fi
+
 function apt_install ()
 {
   local phase=$1
-  if [[ "$debian_major_version" == "12" ]]; then
-    local python_packages="python3=3.11.2-1+b1 python3-pip=23.0.1+dfsg-1 python3-virtualenv=20.17.1+ds-1"
-  else
-    local python_packages="python3.9=3.9.2-1 python3-pip=20.3.4-4+deb11u1"
-  fi
+  local python_packages="python3=3.11.2-1+b1 python3-pip=23.0.1+dfsg-1 python3-virtualenv=20.17.1+ds-1"
 
   # Update apt sources
   apt-get update
@@ -43,13 +44,11 @@ function pip_install ()
   local phase=$1
   local pip_requirements="${DIR}/pip_deb${debian_major_version}_${system_architecture}_requirements.txt"
 
-  if [[ "$debian_major_version" == "12" ]]; then
-    cd ${DIR}/..
-    mkdir -p .virtualenv
-    cd .virtualenv && virtualenv ansible
-    cd ..
-    source .virtualenv/ansible/bin/activate
-  fi
+  cd ${DIR}/..
+  mkdir -p .virtualenv
+  cd .virtualenv && virtualenv ansible
+  cd ..
+  source .virtualenv/ansible/bin/activate
 
   if [ "$phase" == "online" ]; then
     pip3 download -d /var/tmp/downloads --require-hashes -r $pip_requirements
@@ -62,10 +61,8 @@ function pip_install ()
 
   # We need to make sure the local user's virtualenv isn't owned by root
   # so that complete-system setup-machine can delete it
-  if [[ "$debian_major_version" == "12" ]]; then
-    cd ${DIR}/..
-    chown -R ${local_user}:${local_user} .virtualenv   
-  fi
+  cd ${DIR}/..
+  chown -R ${local_user}:${local_user} .virtualenv
 }
 
 apt_install $phase

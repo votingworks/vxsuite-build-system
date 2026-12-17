@@ -22,9 +22,6 @@ if [[ "$debian_version" == "12" ]]; then
   #-- This is a problem with our legacy use of python.
   #-- If it remains by the time we are on Debian 12, address.
   echo "Please be sure to run: source .virtualenv/ansible/bin/activate"
-elif [[ "$debian_version" == "11" ]]; then
-  sudo apt install -y python3.9 python3-pip
-  sudo python3.9 -m pip install ansible passlib 
 else
   echo "Error: unsupported OS."
   exit 1

@@ -14,7 +14,6 @@ set -euo pipefail
 ansible_inventory=$1
 shift
 vm_names=("$@")
-debian_major_version=$(cat /etc/debian_version | cut -d'.' -f1)
 local_user=`logname`
 local_user_home_dir=$( getent passwd "${local_user}" | cut -d: -f6 )
 vxsuite_build_system_dir="${local_user_home_dir}/code/vxsuite-build-system"
@@ -40,9 +39,7 @@ fi
 
 cd $vxsuite_build_system_dir
 
-if [[ "$debian_major_version" == "12" ]]; then
-  source .virtualenv/ansible/bin/activate
-fi
+source .virtualenv/ansible/bin/activate
 
 # Ensure sudo credentials haven't expired
 sudo -n true 2>/dev/null || sudo -v

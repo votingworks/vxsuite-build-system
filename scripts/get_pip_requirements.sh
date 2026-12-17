@@ -22,12 +22,10 @@ function pip_requirements ()
 
   mkdir -p $tmp_dir
 
-  if [[ "$debian_major_version" == "12" ]]; then
-    mkdir -p ${tmp_dir}/.virtualenv
-    cd ${tmp_dir}/.virtualenv && virtualenv ansible
-    cd ..
-    source ${tmp_dir}/.virtualenv/ansible/bin/activate
-  fi
+  mkdir -p ${tmp_dir}/.virtualenv
+  cd ${tmp_dir}/.virtualenv && virtualenv ansible
+  cd ..
+  source ${tmp_dir}/.virtualenv/ansible/bin/activate
   
   for pip in `cat $pip_requirements | cut -d'=' -f1`
   do
