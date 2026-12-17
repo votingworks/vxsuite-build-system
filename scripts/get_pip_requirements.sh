@@ -20,14 +20,17 @@ function pip_requirements ()
   local pip_requirements="${DIR}/pip_deb${debian_major_version}_${system_architecture}_requirements.txt"
   local new_pip_requirements="${tmp_dir}/pip_deb${debian_major_version}_${system_architecture}_requirements.txt"
 
+  if [[ ! -r "$pip_requirements" ]]; then
+    echo "Error: ${pip_requirements} not found; this Debian version or architecture is not supported."
+    exit 1
+  fi
+
   mkdir -p $tmp_dir
 
-  if [[ "$debian_major_version" == "12" ]]; then
-    mkdir -p ${tmp_dir}/.virtualenv
-    cd ${tmp_dir}/.virtualenv && virtualenv ansible
-    cd ..
-    source ${tmp_dir}/.virtualenv/ansible/bin/activate
-  fi
+  mkdir -p ${tmp_dir}/.virtualenv
+  cd ${tmp_dir}/.virtualenv && virtualenv ansible
+  cd ..
+  source ${tmp_dir}/.virtualenv/ansible/bin/activate
   
   for pip in `cat $pip_requirements | cut -d'=' -f1`
   do

@@ -24,7 +24,7 @@ vxsuite-build-system is our framework for building VxSuite and managing its depe
 ## Build a base Debian VM with VotingWorks repositories cloned
 
 1. Run: `packer build parallels-debian12.pkr.hcl` (This will take 10-20 minutes, depending on your machine and internet speed. You can watch the progress by opening the VM from the Parallels Control Center.)
-2. Once it completes, you will have a new VM available in your local Parallels directory. This is `~/Parallels` by default. To start this VM, run: `open ~/Parallels/debian-11.6-arm64.pvm/`
+2. Once it completes, you will have a new VM available in your local Parallels directory. This is `~/Parallels` by default. To start this VM, run: `open ~/Parallels/debian-12.2-arm64.pvm/`
 3. The default username is `vx` with a default password of `changeme`
 
 ## Additional options
@@ -59,7 +59,7 @@ For example, to allocate 4 CPUs and 16 GB of RAM to a VM:
 
 ### Rename your VM
 
-To change the name of the VM being built, use the `vm_name` variable (default is debian-11.6-arm64.pvm)
+To change the name of the VM being built, use the `vm_name` variable (default is debian-12.2-arm64.pvm)
 
 For example, to name your VM "MyVM":
 `packer build -var "vm_name=MyVM" parallels-debian12.pkr.hcl`
